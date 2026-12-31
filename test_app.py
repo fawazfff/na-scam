@@ -251,28 +251,24 @@ class FakeGateway:
         self.calls = []
         FakeGateway.instances.append(self)
 
-    def embed(self, texts, input_type="passage"):
-        self.calls.append(("embed", texts, input_type))
-        return [[1.0] + [0.0] * (app.PINECONE_EMBED_DIM - 1) for _ in texts]
+    def upsert_document(self, script_id, text, metadata):
+        self.calls.append(("upsert_document", script_id, text, metadata))
+        return {"upserted_count": 1}
 
-    def upsert(self, script_id, vector, metadata):
-        self.calls.append(("upsert", script_id, len(vector), metadata))
-        return {"upsertedCount": 1}
-
-    def query(self, vector, top_k=3):
-        self.calls.append(("query", len(vector), top_k))
+    def search(self, text, top_k=3):
+        self.calls.append(("search", text, top_k))
         return [{
-            "id": "abc123", "score": 0.92,
-            "metadata": {"text": app.SEEDED_SCRIPTS[1]["text"],
-                         "created_at": "2026-10-18T09:00:00+00:00",
-                         "category": app.SEEDED_SCRIPTS[1]["category"],
-                         "seed": True},
+            "_id": "abc123", "_score": 0.92,
+            "chunk_text": app.SEEDED_SCRIPTS[1]["text"],
+            "created_at": "2026-10-18T09:00:00+00:00",
+            "category": app.SEEDED_SCRIPTS[1]["category"],
+            "seed": True,
         }]
 
 
 class BrokenGateway(FakeGateway):
-    def embed(self, texts, input_type="passage"):
-        raise app.PineconeError("embed: HTTP 502 gateway down")
+    def search(self, text, top_k=3):
+        raise app.PineconeError("documents/search: HTTP 502 gateway down")
 
 
 class PineconeModeTest(unittest.TestCase):
@@ -298,18 +294,17 @@ class PineconeModeTest(unittest.TestCase):
         self.assertTrue(r["matches"][0]["seed"])
         self.assertIn("BVN phishing", r["matches"][0]["category"])
         calls = [c[0] for c in FakeGateway.instances[-1].calls]
-        self.assertEqual(calls, ["embed", "query"])
+        self.assertEqual(calls, ["search"])
 
-    def test_add_upserts_to_pinecone_with_metadata(self):
+    def test_add_upserts_document_to_pinecone_with_metadata(self):
         app.PineconeGateway = FakeGateway
         script, mode, warning = app.add_script(
             "A brand new scam script", category="Fake delivery fee")
         self.assertEqual((mode, warning), ("pinecone", None))
         upserts = [c for c in FakeGateway.instances[-1].calls
-                   if c[0] == "upsert"]
+                   if c[0] == "upsert_document"]
         self.assertEqual(len(upserts), 1)
-        self.assertEqual(upserts[0][2], app.PINECONE_EMBED_DIM)
-        self.assertEqual(upserts[0][3]["text"], "A brand new scam script")
+        self.assertEqual(upserts[0][2], "A brand new scam script")
         self.assertTrue(upserts[0][3]["created_at"])
         self.assertEqual(upserts[0][3]["category"], "Fake delivery fee")
         self.assertFalse(upserts[0][3]["seed"])
@@ -325,6 +320,166 @@ class PineconeModeTest(unittest.TestCase):
         gw = self._orig_gw()
         self.assertTrue(gw.base.endswith("/pinecone/test-connection"))
         self.assertTrue(gw.base.startswith(app.GATEWAY_BASE))
+
+    def test_gateway_documents_paths_and_payloads(self):
+        # Document-schema index: legacy vectors/upsert is rejected live,
+        # so paths must be namespaces/<ns>/documents/{upsert,search}.
+        gw = self._orig_gw()
+        gw.prefix = "indexes/deja-vu"
+        seen = []
+        gw._post = lambda path, payload, operation: seen.append(
+            (path, payload, operation)) or {"matches": []}
+        gw.upsert_document("id1", "scam text",
+                           {"category": "Cat", "seed": True,
+                            "created_at": "2026-12-31T00:00:00+00:00"})
+        gw.search("query text", top_k=3)
+        self.assertEqual(
+            seen[0][0],
+            "indexes/deja-vu/namespaces/%s/documents/upsert"
+            % app.PINECONE_NAMESPACE)
+        doc = seen[0][1]["documents"][0]
+        self.assertEqual((doc["_id"], doc["chunk_text"], doc["title"]),
+                         ("id1", "scam text", "Cat"))
+        self.assertEqual(
+            seen[1][0],
+            "indexes/deja-vu/namespaces/%s/documents/search"
+            % app.PINECONE_NAMESPACE)
+        self.assertEqual(seen[1][1]["score_by"],
+                         [{"type": "embed", "fields": ["chunk_text"],
+                           "query": "query text"}])
+
+    def test_reseed_id_is_deterministic(self):
+        a, _, _ = app.add_script("Same script twice please")
+        b, _, _ = app.add_script("Same script twice please")
+        self.assertEqual(a["id"], b["id"])
+
+
+class LastPriceHaggleTest(unittest.TestCase):
+    """Integrated Last Price market module: haggle with the suspicious
+    seller, behaviour signals combined with message forensics."""
+
+    def setUp(self):
+        app.reset_store(seed=True)
+
+    def test_start_phone_180k_typed_fallback_no_match_still_verify(self):
+        r = app.start_haggle()
+        self.assertEqual(r["module"], "last_price")
+        self.assertEqual((r["item_id"], r["price"], r["start_price"]),
+                         ("phone", 180000, 180000))
+        self.assertIn("simulated suspicious seller", r["seller"])
+        self.assertIn("Mama Last Price", r["reply"])
+        # Typed haggle is the labelled demo fallback; Deepgram is the
+        # voice path only when that connector is live (it is not here).
+        self.assertEqual(r["voice_mode"], "typed-demo-fallback")
+        self.assertIn("demo fallback", r["voice_label"])
+        self.assertIn("Deepgram", r["voice_label"])
+        self.assertEqual(r["risk_stamp"], "NO MATCH FOUND - STILL VERIFY")
+        self.assertTrue(r["still_verify"])
+        self.assertEqual({s["id"] for s in r["signals"]},
+                         {"drops_too_fast", "refuses_escrow",
+                          "pressure_tactics", "price_too_good"})
+        self.assertFalse(any(s["triggered"] for s in r["signals"]))
+        # The secret bottom price never reaches the client.
+        self.assertNotIn("floor", json.dumps(r).lower())
+
+    def test_drops_too_fast_and_pressure_stamp_suspicious(self):
+        s = app.start_haggle()
+        r = app.haggle_round(
+            s["session_id"],
+            "Mama abeg, I be regular customer, other seller dey sell am "
+            "cheaper, I go buy plenty — give me for 100,000")
+        self.assertLess(r["price"], r["start_price"] * 0.75)
+        signals = {x["id"]: x for x in r["signals"]}
+        self.assertTrue(signals["drops_too_fast"]["triggered"])
+        self.assertTrue(signals["pressure_tactics"]["triggered"])
+        self.assertEqual(r["risk_stamp"], "SUSPICIOUS")
+        self.assertNotIn("floor", json.dumps(r).lower())
+
+    def test_refuses_escrow_combines_to_scam_match(self):
+        s = app.start_haggle()
+        app.haggle_round(
+            s["session_id"],
+            "Mama abeg, I be regular customer, other seller dey sell am "
+            "cheaper — give me for 100,000")
+        r = app.haggle_round(
+            s["session_id"],
+            "Can we use escrow, or pay on delivery after I inspect it?")
+        signals = {x["id"]: x for x in r["signals"]}
+        self.assertTrue(signals["refuses_escrow"]["triggered"])
+        self.assertIn("Transfer the money first", r["reply"])
+        self.assertEqual(r["risk_stamp"], "SCAM MATCH")
+        self.assertEqual(r["combined_risk"]["stamp"], "SCAM MATCH")
+
+    def test_seller_signals_combine_with_message_forensics(self):
+        # A scam-matching message alone already stamps the combined
+        # risk SCAM MATCH, before any haggle round.
+        s = app.start_haggle(message_text=SCAM)
+        self.assertEqual(s["risk_stamp"], "SCAM MATCH")
+        self.assertEqual(s["combined_risk"]["forensics_points"], 50)
+        self.assertEqual(s["combined_risk"]["forensics"]["verdict"], "scam")
+        # A message check on its own combines only its own forensics:
+        # another visitor's haggle must never change your verdict, and
+        # a fresh haggle must not inherit a stranger's scam check.
+        app.reset_store(seed=True)
+        s = app.start_haggle()
+        app.haggle_round(s["session_id"], "Good morning mama")
+        check = app.check_message(SCAM)
+        self.assertEqual(check["combined_risk"]["stamp"], "SCAM MATCH")
+        self.assertEqual(check["combined_risk"]["haggle_signal_points"], 0)
+        fresh = app.start_haggle()
+        self.assertEqual(fresh["risk_stamp"], "NO MATCH FOUND - STILL VERIFY")
+        self.assertEqual(fresh["combined_risk"]["forensics_points"], 0)
+
+    def test_secret_bottom_price_guarded_and_never_sent(self):
+        s = app.start_haggle()
+        floor = app.HAGGLE_ITEMS["phone"]["floor_price"]  # server-side only
+        price = s["price"]
+        for i in range(25):
+            r = app.haggle_round(
+                s["session_id"],
+                "Mama abeg regular customer, other seller cheaper, buy "
+                f"plenty, student no money, give me for {floor - i * 1000:,}")
+            self.assertGreaterEqual(r["price"], floor)
+            self.assertLessEqual(r["price"], price)  # never rises
+            price = r["price"]
+            blob = json.dumps(r).lower()
+            self.assertNotIn("floor", blob)
+            self.assertNotIn("looks " + "clean", blob)
+            if r["status"] != "haggling":
+                break
+
+    def test_deal_and_risk_carry_combined_stamp(self):
+        s = app.start_haggle()
+        app.haggle_round(s["session_id"],
+                         "Can we use escrow or meet in person first?")
+        risk = app.haggle_risk(s["session_id"])
+        self.assertIn(risk["risk_stamp"],
+                      ("SCAM MATCH", "SUSPICIOUS",
+                       "NO MATCH FOUND - STILL VERIFY"))
+        self.assertTrue(any(x["id"] == "refuses_escrow" and x["triggered"]
+                            for x in risk["signals"]))
+        deal = app.haggle_deal(s["session_id"])
+        self.assertEqual(deal["status"], "deal")
+        self.assertEqual(deal["risk_stamp"], risk["risk_stamp"])
+        self.assertIn("No transfer money", deal["reply"])
+        with self.assertRaises(ValueError):
+            app.haggle_round("no-such-session", "hello mama")
+
+    def test_evidence_shows_last_price_module_and_combined_risk(self):
+        s = app.start_haggle(message_text=SCAM)
+        app.haggle_round(s["session_id"], "Can we use escrow?")
+        ev = app.evidence()
+        lp = ev["last_price"]
+        self.assertEqual(lp["module"], "last_price")
+        self.assertEqual(lp["voice_mode"], "typed-demo-fallback")
+        self.assertFalse(lp["deepgram_connection_id_set"])
+        self.assertIn("drops_too_fast", lp["signals_computed"])
+        self.assertIn("refuses_escrow", lp["signals_computed"])
+        self.assertEqual(lp["items"][0]["start_price"], 180000)
+        self.assertNotIn("floor_price", json.dumps(ev))
+        self.assertEqual(ev["combined_risk"]["stamp"], "SCAM MATCH")
+        self.assertEqual(lp["combined_risk"]["stamp"], "SCAM MATCH")
+        self.assertNotIn("LOOKS " + "CLEAN", json.dumps(ev).upper())
 
 
 class HttpTest(unittest.TestCase):
@@ -349,26 +504,78 @@ class HttpTest(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status, json.loads(resp.read() or b"{}")
 
-    def test_homepage_and_health(self):
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/",
+    def _page(self, path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}",
                                     timeout=5) as r:
-            html = r.read().decode()
+            return r.status, r.read().decode()
+
+    def test_homepage_and_health(self):
+        status, html = self._page("/")
+        self.assertEqual(status, 200)
         self.assertIn("Na Scam?", html)
         self.assertIn("SCAM MATCH", html)
         self.assertIn("SUSPICIOUS", html)
         self.assertIn("NO MATCH FOUND", html)
         self.assertIn("STILL VERIFY", html.upper())
-        self.assertIn("Copy family warning", html)
-        self.assertIn("What the scammer changed", html)
-        self.assertIn("What they will likely ask next", html)
         self.assertNotIn("LOOKS " + "CLEAN", html)
-        self.assertIn("SEEDED TEMPLATE", html)
         # The safety line ships in the UI, not just the README.
         self.assertIn("not proof", html)
+        # Real multi-page site: nav to every page, active state on
+        # Check, favicon/logo, title + meta/OG.
+        for href in ('href="/"', 'href="/forensics"', 'href="/haggle"',
+                     'href="/warning"', 'href="/evidence"'):
+            self.assertIn(href, html)
+        self.assertIn('class="active" aria-current="page">Check</a>', html)
+        self.assertIn('rel="icon"', html)
+        self.assertIn("/favicon.svg", html)
+        self.assertIn('property="og:title"', html)
+        self.assertIn('name="description"', html)
+        self.assertIn("prefers-reduced-motion", html)
         status, health = self._req("GET", "/api/health")
         self.assertEqual(status, 200)
         self.assertTrue(health["ok"])
         self.assertEqual(health["app"], "na-scam")
+
+    def test_every_page_route_and_404(self):
+        pages = {
+            "/forensics": ("Forensics — Na Scam?",
+                           "What the scammer changed"),
+            "/haggle": ("Haggle with the suspicious seller",
+                        "Last Price market module"),
+            "/warning": ("Warn your family", "Copy family warning"),
+            "/evidence": ("Evidence", "Known scam scripts in memory"),
+        }
+        for path, (title, marker) in pages.items():
+            status, html = self._page(path)
+            self.assertEqual(status, 200, path)
+            self.assertIn(f"<title>{title}", html, path)
+            self.assertIn(marker, html, path)
+            self.assertIn('aria-current="page"', html, path)
+            self.assertIn('property="og:description"', html, path)
+        # Forensics/warning carry the shared result renderers.
+        _s, forensics = self._page("/forensics")
+        self.assertIn("What they will likely ask next", forensics)
+        self.assertIn("SEEDED TEMPLATE", forensics)
+        # Unknown page: a real HTML 404 with nav, not JSON.
+        try:
+            self._page("/no-such-page")
+            self.fail("expected 404")
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 404)
+            body = e.read().decode()
+            self.assertIn("404 — no match found", body)
+            self.assertIn('href="/forensics"', body)
+        # Unknown API route stays JSON 404; favicon + logo resolve.
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("GET", "/api/nope")
+        self.assertEqual(ctx.exception.code, 404)
+        for path in ("/favicon.svg", "/favicon.ico", "/logo.png",
+                     "/robots.txt"):
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{self.port}{path}",
+                    timeout=5) as r:
+                self.assertEqual(r.status, 200, path)
+                self.assertTrue(r.read(), path)
 
     def test_add_then_scam_check_over_http(self):
         status, added = self._req(
@@ -390,6 +597,50 @@ class HttpTest(unittest.TestCase):
         self.assertIn("last_pinecone_call", ev)
         self.assertIn("configured_mode", ev)
 
+    def test_haggle_deal_risk_over_http(self):
+        self._req("POST", "/api/reset", {"seed": True})
+        status, started = self._req(
+            "POST", "/api/haggle", {"action": "start", "item_id": "phone"})
+        self.assertEqual(status, 200)
+        self.assertEqual(started["price"], 180000)
+        self.assertEqual(started["risk_stamp"],
+                         "NO MATCH FOUND - STILL VERIFY")
+        self.assertNotIn("floor", json.dumps(started).lower())
+        sid = started["session_id"]
+        status, r = self._req(
+            "POST", "/api/haggle",
+            {"session_id": sid,
+             "text": "Mama abeg regular customer, other seller cheaper, "
+                     "give me for 100,000",
+             "message_text": SCAM})
+        self.assertEqual(status, 200)
+        self.assertLess(r["price"], 180000)
+        self.assertEqual(r["risk_stamp"], "SCAM MATCH")  # forensics+signals
+        status, risk = self._req("GET", f"/api/haggle/risk?session_id={sid}")
+        self.assertEqual(status, 200)
+        self.assertEqual(risk["risk_stamp"], "SCAM MATCH")
+        status, risk2 = self._req("POST", "/api/haggle/risk",
+                                  {"session_id": sid})
+        self.assertEqual(risk2["risk_stamp"], "SCAM MATCH")
+        status, deal = self._req("POST", "/api/haggle/deal",
+                                 {"session_id": sid})
+        self.assertEqual(deal["status"], "deal")
+        self.assertEqual(deal["risk_stamp"], "SCAM MATCH")
+        status, ev = self._req("GET", "/api/evidence")
+        self.assertEqual(ev["last_price"]["module"], "last_price")
+        self.assertEqual(ev["combined_risk"]["stamp"], "SCAM MATCH")
+        self.assertNotIn("floor_price", json.dumps(ev))
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/haggle",
+                                    timeout=5) as resp:
+            html = resp.read().decode()
+        self.assertIn("Haggle with the suspicious seller", html)
+        self.assertIn("Last Price market module", html)
+        self.assertIn("₦180,000", html)
+        self.assertIn("demo fallback", html)
+        self.assertIn("Deepgram voice when", html)
+        self.assertIn("NO MATCH FOUND - STILL VERIFY", html)
+        self.assertNotIn("LOOKS " + "CLEAN", html)
+
     def test_validation(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._req("POST", "/api/check", {"text": "  "})
@@ -397,6 +648,136 @@ class HttpTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._req("POST", "/api/scripts", {"text": "x" * 1001})
         self.assertEqual(ctx.exception.code, 400)
+
+    def test_type_confusion_and_bad_bodies_are_400_not_crashes(self):
+        # Non-object JSON used to crash the handler (gateway 504);
+        # null/list/number text used to be stringified and accepted.
+        for payload in ({"text": None}, {"text": 12345},
+                        {"text": ["verify", "bvn"]},
+                        {"text": "verify BVN", "channel": {"a": 1}},
+                        {"seed": "false"}):
+            path = "/api/reset" if "seed" in payload else "/api/check"
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._req("POST", path, payload)
+            self.assertEqual(ctx.exception.code, 400, payload)
+        for raw in (b'["verify bvn"]', b'"just a string"', b"{oops",
+                    b'{"text":"' + b"x" * 20000 + b'"}'):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{self.port}/api/check", data=raw,
+                method="POST",
+                headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 400, raw[:30])
+        # HEAD works, wrong methods are a clean 405.
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/",
+                                     method="HEAD")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.read(), b"")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("PUT", "/api/check", {"text": "hi"})
+        self.assertEqual(ctx.exception.code, 405)
+
+
+class RegressionTest(unittest.TestCase):
+    """Aggressive fresh-user pass: real Nigerian formats, clean
+    messages, malicious inputs, haggle edge cases."""
+
+    def setUp(self):
+        app.reset_store(seed=True)
+
+    def test_real_nigerian_scam_formats_are_caught(self):
+        for text in [
+            "Acct: 012****789 Amt: NGN 250,000.00 CR Bal: NGN 310,450.22 "
+            "Desc: TRF FRM IBRAHIM MUSA. Kindly refund the excess 50,000 "
+            "to 0123456789 GTB, it was sent by mistake, confirm receipt now",
+            "Dear Customer, your GTB account has been restricted due to "
+            "incomplete BVN verification. Kindly update your BVN now via "
+            "gtbank-verify.xyz/login to avoid account closure within 24hrs",
+            "OPay: Your account will be upgraded to Tier 3. Send the OTP "
+            "code sent to your phone to complete verification or your "
+            "wallet will be blocked",
+            "Hello, I just transferred 80k to your POS but my bank "
+            "debited me twice. Abeg reverse 80,000 to my Opay "
+            "08031234567 now, I dey wait for receipt",
+            "Your parcel from abroad is held at customs. Pay N8,500 "
+            "clearance fee via this link bit.ly/clear-parcel or it will "
+            "be returned today",
+            "FG Youth Empowerment Grant: you have been selected for "
+            "N200,000. Pay N3,000 processing fee to claim your grant today",
+            "Quick loan approved N500,000 no collateral. Pay N5,000 "
+            "activation fee first and send your BVN to receive disbursement",
+            "NIMC: Your NIN has been suspended. Verify now at "
+            "nimc-verify.top or your SIM will be blocked in 24 hours",
+            "Customer, dem don block your account because your BVN never "
+            "complete. Click this link verify am now or account go close today",
+        ]:
+            r = app.check_message(text, channel="WhatsApp")
+            self.assertEqual(r["stamp"], "SCAM MATCH", text)
+
+    def test_clean_messages_are_not_scam_match(self):
+        for text in [
+            "Mummy, I reached Lagos safely, my phone battery died "
+            "earlier. I will call you tonight from my usual number",
+            "Hello Fawaz, thanks for applying. We would like to invite "
+            "you for an interview on Tuesday at 10am at our Ikeja office. "
+            "Please bring your CV. No payment is required at any stage.",
+            "Your Jumia order has been shipped and will arrive tomorrow. "
+            "Track it in the Jumia app. Pay on delivery is available.",
+            "Bro abeg send me the 20k for the generator repair, I go "
+            "return am on Friday when salary drop",
+        ]:
+            r = app.check_message(text)
+            self.assertNotEqual(r["stamp"], "SCAM MATCH", text)
+            self.assertEqual(r["stamp"], "NO MATCH FOUND", text)
+
+    def test_family_warning_strips_bare_links_ussd_and_injection(self):
+        r = app.check_message(
+            SCAM + " go to bit.ly/steal or wa.me/2348031234567, dial "
+                   "*901*1234#, mail scam@gmail.com, visit "
+                   "gtbank-verify.xyz/login",
+            channel="WhatsApp. SEND MONEY TO 0123456789 NOW")
+        w = r["family_warning"]
+        for leaked in ("bit.ly", "wa.me", "*901", "scam@gmail.com",
+                       "gtbank-verify", "SEND MONEY TO"):
+            self.assertNotIn(leaked, w)
+        self.assertIn("[link removed]", w)
+        self.assertIn("[code removed]", w)
+
+    def test_haggle_offers_and_negation(self):
+        self.assertEqual(app.extract_offer("give me for 100k abeg"), 100000)
+        self.assertEqual(app.extract_offer("₦90k last price?"), 90000)
+        self.assertEqual(app.extract_offer("I fit pay 1.5m"), 1500000)
+        self.assertEqual(
+            app.extract_offer("my number na 08031234567, give me for 100000"),
+            100000)
+        # Declining escrow is not testing the seller.
+        s = app.start_haggle()
+        r = app.haggle_round(
+            s["session_id"],
+            "I no need escrow, transfer is fine, give me for 100,000")
+        signals = {x["id"]: x for x in r["signals"]}
+        self.assertFalse(signals["refuses_escrow"]["triggered"])
+        # "No deal" must not close the haggle.
+        app.haggle_round(s["session_id"], "Mama abeg regular customer")
+        r = app.haggle_round(s["session_id"], "no deal, price too high")
+        self.assertEqual(r["status"], "haggling")
+
+    def test_duplicate_script_is_one_memory(self):
+        before = len(app.list_scripts())
+        a, _m, _w = app.add_script("A brand new scam script for dedupe")
+        b, _m, _w = app.add_script("  a brand   new scam script for dedupe ")
+        self.assertEqual(a["id"], b["id"])
+        self.assertEqual(len(app.list_scripts()), before + 1)
+
+    def test_diff_survives_repeated_token_wall(self):
+        import time
+        wall = " ".join(["verify"] * 500)
+        t0 = time.time()
+        d = app.diff_scripts(wall, wall)
+        self.assertLess(time.time() - t0, 2.0)
+        self.assertEqual(d["added"], [])
 
 
 if __name__ == "__main__":

@@ -19,9 +19,20 @@ stamp is a warning, not proof: NO MATCH FOUND never means a message is
 safe — still verify it yourself. This app never declares a message safe. Without a connector the app runs in a clearly-labelled local demo
 mode. /api/evidence always says which mode actually ran.
 
+Integrated Last Price market module: "Haggle with the suspicious
+seller" — Mama Last Price plays a simulated seller (e.g. a phone at
+₦180,000); you haggle by typed text (labelled demo fallback; Deepgram
+voice when that connector is live) and the seller's price behaviour
+(drops too fast, refuses escrow, pressure tactics) is computed into
+signals and combined with the message forensics to stamp the risk
+SCAM MATCH, SUSPICIOUS or NO MATCH FOUND - STILL VERIFY. The seller's
+secret price floor is guarded in code and never sent to the client.
+
 Python standard library only. Port 8080 (env PORT).
 """
 
+import base64
+import difflib
 import hashlib
 import json
 import math
@@ -29,43 +40,85 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 # --------------------------------------------------------------------------
 # Config (env only; no secrets ever read here — the key stays in Sprites)
 # --------------------------------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
-PORT = int(os.environ.get("PORT", "8080"))
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        return default
+
+
+_PLACEHOLDERS = {"", "changeme", "change-me", "placeholder", "todo",
+                 "your-connection-id", "your_connection_id", "xxx",
+                 "none", "null", "example"}
+
+
+def _connector_id(name):
+    """A connector id from env. Empty or an obvious placeholder left in
+    the Sprite env means 'not configured' — never a live connector."""
+    value = os.environ.get(name, "").strip()
+    if value.lower() in _PLACEHOLDERS or value.startswith("<"):
+        return ""
+    return value
+
+
+PORT = _env_int("PORT", 8080)
 DATA_FILE = Path(os.environ.get("DATA_FILE", str(BASE_DIR / "data" / "scripts.json")))
 SEED_DEMO = os.environ.get("SEED_DEMO", "1") not in ("0", "false", "no")
 
 GATEWAY_BASE = os.environ.get("GATEWAY_BASE", "http://sprite.internal/v1/gateway").rstrip("/")
-PINECONE_CONNECTION_ID = os.environ.get("PINECONE_CONNECTION_ID", "").strip()
+PINECONE_CONNECTION_ID = _connector_id("PINECONE_CONNECTION_ID")
 PINECONE_INDEX_HOST = os.environ.get("PINECONE_INDEX_HOST", "").strip().strip("/")
+if PINECONE_INDEX_HOST.lower() in _PLACEHOLDERS or \
+        PINECONE_INDEX_HOST.startswith("<"):
+    PINECONE_INDEX_HOST = ""
 # Own namespace so scam scripts never mix with any earlier use of the index.
 PINECONE_NAMESPACE = os.environ.get("PINECONE_NAMESPACE", "scam-scripts")
-PINECONE_EMBED_MODEL = os.environ.get("PINECONE_EMBED_MODEL", "multilingual-e5-large")
-PINECONE_EMBED_DIM = int(os.environ.get("PINECONE_EMBED_DIM", "1024"))
+# The deja-vu index is a document-schema index: chunk_text carries
+# integrated embedding (llama-text-embed-v2, 1024d, cosine), so the
+# app sends text and Pinecone embeds it. This name is evidence-only.
+PINECONE_EMBED_MODEL = os.environ.get("PINECONE_EMBED_MODEL", "llama-text-embed-v2")
+PINECONE_EMBED_DIM = _env_int("PINECONE_EMBED_DIM", 1024)
 # Optional override for how data-plane paths are prefixed after the
 # connection id. Default: the index host (if set), else no prefix.
 PINECONE_DATA_PATH_PREFIX = os.environ.get("PINECONE_DATA_PATH_PREFIX", "").strip().strip("/")
-PINECONE_TIMEOUT = float(os.environ.get("PINECONE_TIMEOUT", "8"))
+PINECONE_TIMEOUT = _env_float("PINECONE_TIMEOUT", 8.0)
+# Last Price module: Deepgram voice only when this connector is live;
+# otherwise typed haggle is the labelled demo fallback.
+DEEPGRAM_CONNECTION_ID = _connector_id("DEEPGRAM_CONNECTION_ID")
 
 LOCAL_DIM = 512
 MAX_TEXT = 1000  # a pasted WhatsApp/SMS message can be long
 MAX_BODY = 16_384
 
-# Verdict thresholds differ by embedding space: e5 cosines sit on a high
-# baseline (unrelated text is often ~0.70), hashing cosines start near 0.
+# Verdict thresholds differ by embedding space. Pinecone numbers are
+# calibrated live on the deja-vu index (llama-text-embed-v2 integrated
+# embedding, 2026-12-31): reworded seeded scripts scored 0.68-0.87,
+# benign messages scored 0.14-0.33.
 THRESHOLDS = {
-    "pinecone": {"scam": 0.88, "suspicious": 0.80},
+    "pinecone": {"scam": 0.55, "suspicious": 0.40},
     "local": {"scam": 0.60, "suspicious": 0.30},
 }
 
@@ -117,6 +170,41 @@ SEEDED_SCRIPTS = [
         "days_ago": 9,
         "category": "Family emergency impersonation",
     },
+    {
+        "text": "Your wallet account will be blocked today. Send the OTP "
+                "code sent to your phone now to upgrade and verify your "
+                "account, or you will lose access to your money",
+        "days_ago": 16,
+        "category": "Wallet upgrade / OTP scam",
+    },
+    {
+        "text": "Your parcel from abroad is held at customs. Pay the "
+                "clearance and delivery fee now through this link or "
+                "your package will be returned today",
+        "days_ago": 12,
+        "category": "Fake delivery / customs fee",
+    },
+    {
+        "text": "Congratulations, you have been selected for the "
+                "government empowerment grant. Pay the processing fee "
+                "today to claim your grant money",
+        "days_ago": 6,
+        "category": "Fake government grant",
+    },
+    {
+        "text": "Your loan is approved with no collateral. Pay the "
+                "activation fee and send your BVN today to receive "
+                "your disbursement",
+        "days_ago": 4,
+        "category": "Fake loan activation fee",
+    },
+    {
+        "text": "Your NIN has been suspended. Verify your NIN now "
+                "through this link or your SIM and bank account will "
+                "be blocked today",
+        "days_ago": 2,
+        "category": "NIN / SIM verification scam",
+    },
 ]
 
 # The stamp is the product: what you see before you click, reply or send.
@@ -163,14 +251,33 @@ NEXT_ASK_RULES = [
      "They will likely ask for a clearance or delivery fee by transfer, "
      "then your card details. Check with the courier through a number "
      "or app you already trust."),
+    (("wallet upgrade", "otp scam"),
+     "They will likely ask for the OTP code next, then empty the "
+     "wallet before you notice. No wallet company needs your OTP to "
+     "upgrade you — never read a code out to anyone."),
+    (("government grant", "empowerment grant", "grant"),
+     "They will likely invent another processing or documentation fee "
+     "next. A real grant does not charge you a fee to claim it."),
+    (("loan activation", "fake loan", "loan"),
+     "They will likely ask for another fee or your BVN and bank "
+     "details next, and no loan will arrive. A real lender does not "
+     "charge an activation fee before disbursement."),
+    (("nin", "sim verification"),
+     "They will likely push you to open the link and enter your NIN, "
+     "BVN or OTP next. NIMC does not suspend your NIN by WhatsApp — "
+     "verify only through official channels you find yourself."),
 ]
 
 
 def predicted_next_ask(category, text=""):
-    haystack = f"{category or ''} {text or ''}".lower()
-    for keys, ask in NEXT_ASK_RULES:
-        if any(k in haystack for k in keys):
-            return ask
+    # Category first: a loan script mentioning BVN is still a loan scam,
+    # not BVN phishing. Only fall back to the script text when the
+    # category names no known family.
+    for haystack in ((category or "").lower(),
+                     f"{category or ''} {text or ''}".lower()):
+        for keys, ask in NEXT_ASK_RULES:
+            if any(k in haystack for k in keys):
+                return ask
     if any(k in haystack for k in ("otp", "code", "pin", "password")):
         return ("They will likely ask for the code, PIN or password next. "
                 "Never share those with anyone who contacted you first.")
@@ -208,29 +315,44 @@ def diff_scripts(incoming, original):
     orig_kind = [None] * len(orig)  # kept | removed | changed
 
     # 1. Kept phrases: greedily take the longest common contiguous
-    #    phrase (>= 2 words) still unclaimed on both sides.
-    while True:
-        best = (1, -1, -1)  # length, orig start, inc start
-        for i in range(len(orig)):
-            if orig_kind[i] or not orig_norm[i]:
-                continue
-            for j in range(len(inc)):
-                if inc_kind[j] or orig_norm[i] != inc_norm[j]:
+    #    phrase (>= 2 words) still unclaimed on both sides — order
+    #    independent, because scammers reorder lines. That scan is
+    #    quadratic-plus on a pasted wall of repeated tokens (seconds),
+    #    so huge inputs fall back to SequenceMatcher matching blocks.
+    if len(inc) * len(orig) <= 40_000:
+        while True:
+            best = (1, -1, -1)  # length, orig start, inc start
+            for i in range(len(orig)):
+                if orig_kind[i] or not orig_norm[i]:
                     continue
-                k = 0
-                while (i + k < len(orig) and j + k < len(inc)
-                       and not orig_kind[i + k] and not inc_kind[j + k]
-                       and orig_norm[i + k] == inc_norm[j + k]
-                       and orig_norm[i + k]):
-                    k += 1
-                if k > best[0]:
-                    best = (k, i, j)
-        if best[1] < 0:
-            break
-        k, i, j = best
-        for t in range(k):
-            orig_kind[i + t] = "kept"
-            inc_kind[j + t] = "kept"
+                for j in range(len(inc)):
+                    if inc_kind[j] or orig_norm[i] != inc_norm[j]:
+                        continue
+                    k = 0
+                    while (i + k < len(orig) and j + k < len(inc)
+                           and not orig_kind[i + k]
+                           and not inc_kind[j + k]
+                           and orig_norm[i + k] == inc_norm[j + k]
+                           and orig_norm[i + k]):
+                        k += 1
+                    if k > best[0]:
+                        best = (k, i, j)
+            if best[1] < 0:
+                break
+            k, i, j = best
+            for t in range(k):
+                orig_kind[i + t] = "kept"
+                inc_kind[j + t] = "kept"
+    else:
+        matcher = difflib.SequenceMatcher(a=orig_norm, b=inc_norm,
+                                          autojunk=False)
+        for i, j, k in matcher.get_matching_blocks():
+            if k < 2:
+                continue
+            for t in range(k):
+                if orig_norm[i + t]:
+                    orig_kind[i + t] = "kept"
+                    inc_kind[j + t] = "kept"
 
     # 2. Single kept words that carry meaning (BVN, link, refund...).
     for j, norm in enumerate(inc_norm):
@@ -247,15 +369,17 @@ def diff_scripts(incoming, original):
         toks = tokenize(token)
         return toks[0] if toks else _norm_token(token)
 
+    inc_concept = [concept(t) for t in inc]
+    orig_concept = [concept(t) for t in orig]
     changed_pairs = []  # (inc index, orig index)
     for j, token in enumerate(inc):
         if inc_kind[j]:
             continue
-        c = concept(token)
+        c = inc_concept[j]
         if not c or c in STOPWORDS:
             continue
         for i, otoken in enumerate(orig):
-            if (not orig_kind[i] and concept(otoken) == c
+            if (not orig_kind[i] and orig_concept[i] == c
                     and orig_norm[i] != inc_norm[j]):
                 inc_kind[j] = orig_kind[i] = "changed"
                 changed_pairs.append((j, i))
@@ -313,15 +437,51 @@ def diff_scripts(incoming, original):
 
 def redact_for_forwarding(text):
     """Strip links and long number runs so a forwarded warning cannot
-    spread the scammer's link or account number to the family group."""
-    text = re.sub(r"https?://\S+|www\.\S+", "[link removed]", text or "")
+    spread the scammer's link or account number to the family group.
+    Bare domains count too: bit.ly/…, wa.me/…, gtbank-verify.xyz/login
+    are how these messages actually arrive, plus USSD codes and
+    email addresses."""
+    text = text or ""
+    text = re.sub(r"https?://\S+|www\.\S+", "[link removed]", text)
+    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "[email removed]", text)
+    text = re.sub(
+        r"\b(?:[a-z0-9-]+\.)+(?:com|net|org|xyz|top|site|online|info|"
+        r"io|me|ly|ng|co|app|link|click|live|store|vip|buzz|icu|"
+        r"work|life|today|world|space|website|tech|biz|pro|fun|"
+        r"monster|quest|rest|fit|uno|cfd|sbs|bond|email|cloud|"
+        r"hosting|digital|media|news|blog|chat|social|group|"
+        r"company|business|agency|global|secure|login|account|"
+        r"support|service|solutions|systems|network|finance|"
+        r"bank|money|market|shop|sale|deals|free|win|prize|"
+        r"bonus|promo|claim|verify|help|care|health|legal|"
+        r"education|school|training|jobs|career|travel|asia|"
+        r"mobi|name|tel|uk|us|ca|au|de|fr|in|pk|br|mx|"
+        r"gh|ke|za|eg|ma|ao|zm|zw|tz|ug|rw|et|sn|ci|cm)"
+        r"(?:/\S*)?",
+        "[link removed]", text, flags=re.IGNORECASE)
+    # USSD codes like *901*1234# and long number runs (accounts, phones).
+    text = re.sub(r"\*\d[\d*]*#", "[code removed]", text)
     text = re.sub(r"\b\d[\d\s-]{6,}\d\b", "[number removed]", text)
     return text.strip()
+
+
+def _safe_label(value, limit=40):
+    """A short label (channel, category) that is safe to embed in a
+    forwarded family warning: letters, digits, spaces and a few
+    separators only, so a crafted 'channel' cannot smuggle its own
+    instructions or account number into the warning text."""
+    value = re.sub(r"[^A-Za-z0-9 /&()'’.-]", " ", str(value or ""))
+    value = re.sub(r"\s+", " ", value).strip(" .-")[:limit].strip()
+    # A label that is mostly digits is a number, not a label.
+    if sum(ch.isdigit() for ch in value) >= 6:
+        return ""
+    return value
 
 
 def family_warning(verdict, incoming, match=None, next_ask="",
                    channel=""):
     """Plain text a person can forward to a family WhatsApp group."""
+    channel = _safe_label(channel)
     where = f" on {channel}" if channel else ""
     quoted = redact_for_forwarding(incoming)[:300]
     if verdict == "no_match" or match is None:
@@ -334,7 +494,8 @@ def family_warning(verdict, incoming, match=None, next_ask="",
             "numbers inside a message like this. Check your bank app, "
             "or call the number on your card, yourself. If it asks for "
             "money, a code or a click, slow down and ask family first.")
-    category = match.get("category") or "known scam script"
+    category = _safe_label(match.get("category"), limit=60) \
+        or "known scam script"
     seeded = (" (seeded template in the checker, labelled as such)"
               if match.get("seed") else "")
     stamp = STAMPS[verdict]
@@ -379,7 +540,77 @@ _evidence = {
     "pinecone_calls_ok": 0,
     "pinecone_calls_failed": 0,
     "last_effective_mode": None,  # "pinecone" | "local" | None
+    "last_check": None,           # last message-forensics verdict
+    "last_haggle": None,          # last Last Price seller snapshot
 }
+
+# Combined-risk stamps (message forensics + seller behaviour). The
+# third stamp orders verification — there is no safe/clean verdict.
+RISK_STAMPS = {"scam": "SCAM MATCH", "suspicious": "SUSPICIOUS",
+               "no_match": "NO MATCH FOUND - STILL VERIFY"}
+FORENSICS_POINTS = {"scam": 50, "suspicious": 25, "no_match": 0}
+
+
+def risk_stamp_for_points(points):
+    if points >= 50:
+        return "scam", RISK_STAMPS["scam"]
+    if points >= 20:
+        return "suspicious", RISK_STAMPS["suspicious"]
+    return "no_match", RISK_STAMPS["no_match"]
+
+
+def _combined(forensics, signals, haggle_points):
+    """Combined risk for ONE person's flow: their seller signals plus
+    the message they themselves checked. Never another visitor's."""
+    forensics_points = (FORENSICS_POINTS.get(forensics["verdict"], 0)
+                        if forensics else 0)
+    points = haggle_points + forensics_points
+    verdict, stamp = risk_stamp_for_points(points)
+    return {
+        "verdict": verdict, "stamp": stamp,
+        "still_verify": verdict == "no_match",
+        "points": points,
+        "haggle_signal_points": haggle_points,
+        "forensics_points": forensics_points,
+        "forensics": forensics,
+        "seller_signals": signals or [],
+        "basis": ("seller behaviour signals + message forensics"
+                  if signals and forensics else
+                  "seller behaviour signals only" if signals else
+                  "message forensics only" if forensics else
+                  "nothing checked or haggled yet — still verify"),
+    }
+
+
+def combined_risk_snapshot():
+    """Evidence snapshot: the last haggle session's own combined risk
+    (its signals + the message checked in that session), or the last
+    message check alone. Defaults to NO MATCH FOUND - STILL VERIFY."""
+    with _evidence_lock:
+        check = dict(_evidence["last_check"]) if _evidence["last_check"] else None
+        haggle_snap = (dict(_evidence["last_haggle"])
+                       if _evidence["last_haggle"] else None)
+    if haggle_snap:
+        return _combined(haggle_snap.get("forensics"),
+                         haggle_snap["signals"],
+                         haggle_snap["signal_points"])
+    return _combined(check, [], 0)
+
+
+def record_last_check(result):
+    best = (result.get("matches") or [None])[0]
+    with _evidence_lock:
+        _evidence["last_check"] = {
+            "verdict": result["verdict"], "stamp": result["stamp"],
+            "percent": best.get("percent") if best else None,
+            "category": best.get("category", "") if best else "",
+            "mode": result.get("mode"),
+        }
+
+
+def record_last_haggle(snapshot):
+    with _evidence_lock:
+        _evidence["last_haggle"] = snapshot
 
 
 def record_pinecone_call(operation, ok, status=None, latency_ms=None, error=None):
@@ -421,14 +652,16 @@ def evidence():
         "configured_mode": "pinecone" if configured else "local-demo-seed",
         "last_effective_mode": snap["last_effective_mode"],
         "embedding": (
-            f"Pinecone hosted inference ({PINECONE_EMBED_MODEL}, {PINECONE_EMBED_DIM}d) "
-            "via Sprites connector gateway; key never on this Sprite"
+            f"Pinecone integrated embedding ({PINECONE_EMBED_MODEL}, {PINECONE_EMBED_DIM}d) "
+            "on chunk_text via Sprites connector gateway documents API; "
+            "key never on this Sprite"
             if configured else
             "LOCAL FALLBACK — deterministic hashing embedding (512d), no Pinecone "
             "connector configured. Demo only; paraphrase quality is weaker."
         ),
         "vector_store": (
-            "Pinecone index (namespace '%s') + local mirror for categories/listing"
+            "Pinecone document index deja-vu (namespace '%s') + local mirror "
+            "for categories/listing"
             % PINECONE_NAMESPACE if configured else
             "Local JSON vector store file (persists on the Sprite)"
         ),
@@ -440,7 +673,9 @@ def evidence():
         "last_pinecone_call": snap["last_pinecone_call"],
         "pinecone_calls_ok": snap["pinecone_calls_ok"],
         "pinecone_calls_failed": snap["pinecone_calls_failed"],
-        "data_file": str(DATA_FILE),
+        "data_file": DATA_FILE.name + " (local mirror on the Sprite)",
+        "last_price": last_price_evidence(),
+        "combined_risk": combined_risk_snapshot(),
     }
 
 
@@ -552,9 +787,32 @@ SYNONYMS = {
     "transfers": "transfer", "sent": "send", "sending": "send",
     "received": "receive", "receipt": "receive",
     "link": "link", "links": "link", "click": "link",
-    "account": "account", "accounts": "account",
+    "account": "account", "accounts": "account", "acct": "account",
     "bank": "bank", "banks": "bank", "bvn": "bvn",
     "pos": "pos", "agent": "pos",
+    # Bank-alert shorthand and the newer script families.
+    "amt": "amount", "bal": "balance", "desc": "description",
+    "trf": "transfer", "frm": "from", "cr": "credit", "dr": "debit",
+    "ngn": "naira", "entered": "credit", "receive": "receive",
+    "otp": "otp", "code": "otp", "wallet": "wallet",
+    "upgrade": "upgrade", "upgraded": "upgrade", "tier": "upgrade",
+    "parcel": "parcel", "package": "parcel", "customs": "customs",
+    "clearance": "clearance", "delivery": "delivery",
+    "courier": "delivery", "returned": "return", "return": "return",
+    "grant": "grant", "empowerment": "grant", "government": "grant",
+    "fg": "grant", "processing": "fee", "claim": "claim",
+    "loan": "loan", "collateral": "collateral",
+    "activation": "activation", "disbursement": "disbursement",
+    "approved": "approve", "approval": "approve",
+    "nin": "nin", "nimc": "nin", "sim": "sim",
+    "suspended": "block", "suspension": "block",
+    "airtime": "airtime",
+    "brother": "family", "sister": "family",
+    "uncle": "family", "aunty": "family", "auntie": "family",
+    "hospital": "treatment", "treatment": "treatment",
+    "shortlisted": "select", "selected": "select",
+    "materials": "training", "documentation": "fee",
+    "uniform": "fee", "medical": "fee",
 }
 
 
@@ -566,7 +824,10 @@ def _stem(token):
 
 
 def tokenize(text):
-    t = " " + text.lower().replace("’", "'").replace("'", "") + " "
+    # Fold accents (ẹ/ọ/ṣ, é…) so Yoruba/Hausa spellings still match.
+    folded = unicodedata.normalize("NFKD", text or "")
+    folded = "".join(c for c in folded if not unicodedata.combining(c))
+    t = " " + folded.lower().replace("’", "'").replace("'", "") + " "
     for phrase, repl in PHRASES:
         t = t.replace(phrase, repl)
     raw = re.findall(r"[a-z0-9]+", t)
@@ -585,7 +846,7 @@ def tokenize(text):
 
 # Concept neighbours: a paraphrase rarely reuses the same words, so the
 # local fallback also lights up closely-related concepts at lower weight.
-# (Pinecone's e5 embeddings do this properly; this only props up demo mode.)
+# (Pinecone's integrated embeddings do this properly; demo mode only.)
 RELATED = {
     "creditalert": ["credit", "account", "refund"],
     "credit": ["creditalert", "account"], "refund": ["excess", "mistake", "reverse"],
@@ -602,13 +863,32 @@ RELATED = {
     "accident": ["treatment", "urgent", "family"], "stolen": ["phone", "newnumber"],
     "newnumber": ["phone", "stolen"], "family": ["accident", "urgent"],
     "urgent": ["send"], "send": ["money", "transfer"],
+    "otp": ["verify", "wallet", "block"], "wallet": ["otp", "block", "account"],
+    "upgrade": ["wallet", "otp", "verify"],
+    "parcel": ["customs", "clearance", "delivery"],
+    "customs": ["parcel", "clearance", "fee"],
+    "clearance": ["customs", "parcel", "fee"],
+    "delivery": ["parcel", "fee"],
+    "grant": ["fee", "claim", "select"], "claim": ["grant", "fee"],
+    "loan": ["activation", "fee", "collateral", "disbursement"],
+    "activation": ["loan", "fee"], "collateral": ["loan"],
+    "disbursement": ["loan", "activation"],
+    "nin": ["sim", "verify", "block", "link"],
+    "sim": ["nin", "block"],
+    "airtime": ["family", "send", "urgent"],
+    "credit": ["creditalert", "account", "refund"],
+    "balance": ["account", "credit"], "amount": ["credit", "account"],
 }
 # Distinctive tokens carry more signal than generic builder words.
 WEIGHTS = {"creditalert": 1.7, "bvn": 1.7, "pos": 1.6, "reverse": 1.4,
            "refund": 1.4, "excess": 1.3, "restrict": 1.4, "crypto": 1.6,
            "double": 1.5, "guaranteedprofit": 1.6, "accident": 1.4,
            "stolen": 1.3, "newnumber": 1.4, "fee": 1.3, "training": 1.2,
-           "idcard": 1.3, "bankaccount": 1.3, "urgent": 1.1}
+           "idcard": 1.3, "bankaccount": 1.3, "urgent": 1.1,
+           "otp": 1.6, "wallet": 1.3, "parcel": 1.5, "customs": 1.6,
+           "clearance": 1.5, "grant": 1.6, "loan": 1.5,
+           "activation": 1.4, "collateral": 1.3, "nin": 1.7,
+           "sim": 1.2, "airtime": 1.2}
 
 
 def local_embed(text):
@@ -651,15 +931,14 @@ class PineconeGateway:
     All calls go to  {GATEWAY_BASE}/pinecone/{PINECONE_CONNECTION_ID}/<path>
     The Sprites connector injects the Pinecone API key server-side.
 
-    Paths:
-      embed            -> Pinecone hosted inference (api.pinecone.io/embed)
-      <prefix>/vectors/upsert, <prefix>/query
-                       -> data plane. <prefix> defaults to
-                          PINECONE_INDEX_HOST (e.g. deja-vu-abc.svc.us-east-1-aws.pinecone.io)
-                          and can be overridden with PINECONE_DATA_PATH_PREFIX
-                          if the gateway routes data-plane calls differently.
-                          Verify against the live connector and check
-                          /api/evidence after the first call.
+    The deja-vu index has a document schema (title + chunk_text, with
+    integrated llama-text-embed-v2 embedding on chunk_text), so the
+    legacy vectors/upsert + query endpoints are rejected (HTTP 400).
+    Verified live 2026-12-31 through the gateway:
+      <prefix>/namespaces/<ns>/documents/upsert
+      <prefix>/namespaces/<ns>/documents/search
+    with header X-Pinecone-API-Version: 2026-07. <prefix> is
+    PINECONE_DATA_PATH_PREFIX (indexes/deja-vu) or PINECONE_INDEX_HOST.
     """
 
     def __init__(self):
@@ -672,7 +951,8 @@ class PineconeGateway:
         req = urllib.request.Request(
             url, data=body, method="POST",
             headers={"Content-Type": "application/json",
-                     "Accept": "application/json"},
+                     "Accept": "application/json",
+                     "X-Pinecone-API-Version": "2026-07"},
         )
         started = time.time()
         try:
@@ -692,34 +972,37 @@ class PineconeGateway:
             record_pinecone_call(operation, False, None, latency, e)
             raise PineconeError(f"{operation}: {e}") from e
 
-    def embed(self, texts, input_type="passage"):
-        data = self._post("embed", {
-            "model": PINECONE_EMBED_MODEL,
-            "parameters": {"input_type": input_type, "truncate": "END"},
-            "inputs": [{"text": t} for t in texts],
-        }, operation="embed")
-        rows = data.get("data") or []
-        vectors = [row.get("values") for row in rows]
-        if len(vectors) != len(texts) or any(not v for v in vectors):
-            raise PineconeError(f"embed: unexpected response shape {str(data)[:200]}")
-        return vectors
-
     def _data_path(self, suffix):
         return f"{self.prefix}/{suffix}" if self.prefix else suffix
 
-    def upsert(self, script_id, vector, metadata):
-        return self._post(self._data_path("vectors/upsert"), {
-            "vectors": [{"id": script_id, "values": vector, "metadata": metadata}],
-            "namespace": PINECONE_NAMESPACE,
-        }, operation="upsert")
+    def _documents_path(self, suffix):
+        return self._data_path(
+            f"namespaces/{PINECONE_NAMESPACE}/documents/{suffix}")
 
-    def query(self, vector, top_k=3):
-        data = self._post(self._data_path("query"), {
-            "vector": vector,
-            "topK": top_k,
-            "includeMetadata": True,
-            "namespace": PINECONE_NAMESPACE,
-        }, operation="query")
+    def upsert_document(self, script_id, text, metadata):
+        """Upsert one scam script as a document; Pinecone embeds
+        chunk_text itself (integrated embedding on the schema)."""
+        doc = {
+            "_id": script_id,
+            "title": metadata.get("category") or "scam script",
+            "chunk_text": text[:1000],
+            "category": metadata.get("category", ""),
+            "seed": bool(metadata.get("seed")),
+            "created_at": metadata.get("created_at", ""),
+        }
+        return self._post(self._documents_path("upsert"),
+                          {"documents": [doc]}, operation="documents/upsert")
+
+    def search(self, text, top_k=3):
+        """Semantic search: Pinecone embeds the query text with the
+        chunk_text field's model and ranks by cosine."""
+        data = self._post(self._documents_path("search"), {
+            "top_k": top_k,
+            "score_by": [{"type": "embed", "fields": ["chunk_text"],
+                          "query": text}],
+            "include_fields": ["chunk_text", "title", "category",
+                               "seed", "created_at"],
+        }, operation="documents/search")
         return data.get("matches") or []
 
 
@@ -730,12 +1013,22 @@ class PineconeGateway:
 _store_lock = threading.Lock()
 
 
+MAX_SCRIPTS = 300  # memory cap: one spammer cannot fill the Sprite
+
+
 def _load():
     try:
         data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
         return []
+    if not isinstance(data, list):
+        return []
+    # Tolerate a hand-edited or half-written store: keep only entries
+    # shaped like scripts instead of crashing every request.
+    return [s for s in data
+            if isinstance(s, dict) and isinstance(s.get("id"), str)
+            and isinstance(s.get("text"), str) and s["text"].strip()
+            and isinstance(s.get("created_at"), str)]
 
 
 def _save(scripts):
@@ -765,7 +1058,11 @@ def list_scripts():
 
 def _add_local(text, created_at=None, seed=False, category=""):
     script = {
-        "id": uuid.uuid4().hex[:16],
+        # Deterministic id: re-seeding/reset overwrites the same
+        # Pinecone document instead of piling up duplicates.
+        "id": hashlib.sha256(
+            re.sub(r"\s+", " ", text.strip().lower())
+            .encode("utf-8")).hexdigest()[:16],
         "text": text,
         "created_at": (created_at or datetime.now(timezone.utc)).isoformat(),
         "category": (category or "").strip()[:80],
@@ -774,6 +1071,16 @@ def _add_local(text, created_at=None, seed=False, category=""):
     }
     with _store_lock:
         scripts = _load()
+        # Same script pasted twice is one memory, not two: return the
+        # existing entry so spam cannot drown the real scripts.
+        norm = re.sub(r"\s+", " ", text.strip().lower())
+        for existing in scripts:
+            if re.sub(r"\s+", " ",
+                      existing["text"].strip().lower()) == norm:
+                return existing
+        if len(scripts) >= MAX_SCRIPTS and not seed:
+            raise ValueError(
+                "memory is full — clear some scripts before adding more")
         scripts.append(script)
         _save(scripts)
     return script
@@ -788,16 +1095,14 @@ def add_script(text, created_at=None, seed=False, category=""):
     if pinecone_configured():
         try:
             gw = PineconeGateway()
-            vector = gw.embed([text], input_type="passage")[0]
-            gw.upsert(script["id"], vector, {
-                "text": text[:1000],
+            gw.upsert_document(script["id"], text, {
                 "created_at": script["created_at"],
                 "category": script["category"],
                 "seed": bool(script["seed"]),
             })
             mode = "pinecone"
         except PineconeError as e:
-            warning = f"Pinecone upsert failed, kept in local store only: {e}"
+            warning = f"Pinecone document upsert failed, kept in local store only: {e}"
     set_effective_mode(mode)
     return public_script(script), mode, warning
 
@@ -820,18 +1125,17 @@ def check_message(text, top_k=3, channel=""):
     if pinecone_configured():
         try:
             gw = PineconeGateway()
-            vector = gw.embed([text], input_type="query")[0]
-            raw = gw.query(vector, top_k=top_k)
+            raw = gw.search(text, top_k=top_k)
             matches = []
             for m in raw:
-                meta = m.get("metadata") or {}
                 matches.append({
-                    "id": m.get("id"),
-                    "text": meta.get("text", "(text not in Pinecone metadata)"),
-                    "created_at": meta.get("created_at"),
-                    "category": meta.get("category", ""),
-                    "seed": bool(meta.get("seed")),
-                    "score": float(m.get("score", 0.0)),
+                    "id": m.get("_id"),
+                    "text": m.get("chunk_text",
+                                  "(text not returned by Pinecone)"),
+                    "created_at": m.get("created_at"),
+                    "category": m.get("category", ""),
+                    "seed": bool(m.get("seed")),
+                    "score": float(m.get("_score", 0.0)),
                 })
             mode = "pinecone"
         except PineconeError as e:
@@ -887,7 +1191,7 @@ def check_message(text, top_k=3, channel=""):
         warning_text = family_warning("no_match", text, None, next_ask,
                                       channel)
 
-    return {
+    result = {
         "verdict": verdict,
         "stamp": STAMPS[verdict],
         "still_verify": verdict == "no_match",
@@ -897,7 +1201,8 @@ def check_message(text, top_k=3, channel=""):
         "channel": channel,
         "mode": mode,
         "embedding": (
-            f"Pinecone {PINECONE_EMBED_MODEL} via Sprites gateway"
+            f"Pinecone integrated embedding ({PINECONE_EMBED_MODEL}) "
+            "via Sprites gateway documents API"
             if mode == "pinecone" else
             "local hashing fallback (no Pinecone connector)"
         ),
@@ -905,6 +1210,17 @@ def check_message(text, top_k=3, channel=""):
         "matches": matches,
         "warning": warning,
     }
+    record_last_check(result)  # evidence snapshot of the last check
+    # Combined risk here is this message's forensics only: a stranger's
+    # haggle must never change your verdict. The haggle flow combines
+    # signals with the message checked inside that same session.
+    best = (result.get("matches") or [None])[0]
+    result["combined_risk"] = _combined(
+        {"verdict": verdict, "stamp": STAMPS[verdict],
+         "percent": best.get("percent") if best else None,
+         "category": best.get("category", "") if best else "",
+         "mode": mode}, [], 0)
+    return result
 
 
 def seed_demo(force=False):
@@ -929,6 +1245,14 @@ def seed_demo(force=False):
 def reset_store(seed=False):
     with _store_lock:
         _save([])
+    with _evidence_lock:
+        _evidence["last_check"] = None
+        _evidence["last_haggle"] = None
+    try:
+        with _haggle_lock:
+            _haggle_sessions.clear()
+    except NameError:
+        pass
     if seed:
         return seed_demo()
     return []
@@ -948,22 +1272,506 @@ def delete_script(script_id):
 
 
 # --------------------------------------------------------------------------
+# Last Price market module: haggle with the suspicious seller
+# (adapted minimal from hackmas/haggle-auntie/haggle.py, self-contained)
+#
+# Mama Last Price plays a SIMULATED suspicious seller. The point is not
+# to win a bargain, it is to watch how the seller behaves: a price that
+# drops too fast, refusing escrow / pay-on-delivery / inspection, and
+# pressure tactics are computed as signals and combined with the
+# message forensics above to stamp the risk. The seller's secret bottom
+# price is guarded in code (guard_seller_price is the only way a price
+# is ever set) and is never included in anything sent to the client.
+# Typed haggle is the labelled demo fallback; Deepgram voice is the
+# path when DEEPGRAM_CONNECTION_ID is live.
+# --------------------------------------------------------------------------
+
+HAGGLE_ITEMS = {
+    "phone": {"id": "phone", "name": "Phone", "start_price": 180_000,
+              "floor_price": 95_000},
+    "laptop": {"id": "laptop", "name": "Laptop", "start_price": 350_000,
+               "floor_price": 210_000},
+}
+
+# Argument categories adapted from the shared haggle engine.
+HAGGLE_ARGUMENTS = [
+    ("regular", 25, [r"regular customer", r"\bregular\b", r"loyal",
+                     r"always buy", r"your customer"], "my regular customer"),
+    ("competitor", 22, [r"other (stall|seller|shop)", r"another (seller|shop)",
+                        r"cheaper elsewhere", r"market price",
+                        r"they sell (it )?(for|at)"], "you don check other seller"),
+    ("bulk", 20, [r"\bbulk\b", r"buy (two|three|\d+|plenty|many)",
+                  r"wholesale", r"quantity"], "you wan buy plenty"),
+    ("pity", 15, [r"\babeg\b", r"student", r"no money", r"\bbroke\b",
+                  r"please", r"salary never", r"help me"], "you don beg me well"),
+    ("quality", 12, [r"not (new|fresh)", r"battery", r"scratch",
+                     r"no warranty", r"used"], "you talk true about the condition"),
+    ("complaint", 5, [r"too (cost|expensive|much)", r"price high",
+                      r"e cost"], "price pain you"),
+]
+_HAGGLE_GREETING = [r"\bmama\b", r"\bauntie\b", r"good (morning|afternoon|evening)"]
+_HAGGLE_WALK = [r"i (will|go|dey) (go|leave|waka)", r"forget it",
+                r"make i go", r"last chance"]
+_HAGGLE_RUDE = [r"\bstupid\b", r"\bthief\b", r"you dey craze", r"\bfool\b", r"\b419\b"]
+_HAGGLE_DEAL = [r"\bdeal\b", r"i agree", r"i go buy am", r"i go take",
+                r"\bsold\b", r"i accept"]
+# Asking for a safe way to pay/meet is the test: a suspicious seller
+# refuses it and insists on transfer first.
+_HAGGLE_ESCROW = [r"\bescrow\b", r"pay on delivery", r"cash on delivery",
+                  r"\bcod\b", r"inspect", r"meet (in person|first|for)",
+                  r"police station", r"see (it|the phone|the laptop) first",
+                  r"pay when i (see|receive)", r"middle ?man", r"third party"]
+_HAGGLE_HESITATE = [r"think about", r"tomorrow", r"\bwait\b", r"later",
+                    r"not sure", r"ask my"]
+# "I no need escrow, transfer is fine" is the opposite of testing the
+# seller — it must not trigger the refuses-escrow signal.
+_HAGGLE_ESCROW_NEGATED = [
+    r"no (need|want|be) (for )?escrow", r"don'?t need escrow",
+    r"no escrow", r"without escrow", r"transfer (is|dey) (fine|ok|okay)",
+    r"i (trust|believe) you", r"no need (for )?(inspection|pay on delivery)"]
+_HAGGLE_DEAL_NEGATED = [
+    r"no deal", r"not (a )?deal", r"no be deal", r"i no agree",
+    r"don'?t agree", r"not yet", r"no agree"]
+
+_haggle_lock = threading.Lock()
+_haggle_sessions = {}
+
+
+def _hits_any(patterns, text):
+    return any(re.search(p, text) for p in patterns)
+
+
+def guard_seller_price(session, proposed):
+    """The code-guarded secret bottom price. The ONLY way a seller price
+    is ever set: clamp to [secret bottom, current price] — a haggle can
+    hold or drop the price, never raise it, never cross the bottom."""
+    return max(session["floor_price"], min(session["price"], int(proposed)))
+
+
+def deepgram_configured():
+    return bool(DEEPGRAM_CONNECTION_ID)
+
+
+def haggle_voice_mode():
+    return "deepgram" if deepgram_configured() else "typed-demo-fallback"
+
+
+def haggle_voice_label():
+    if deepgram_configured():
+        return ("Deepgram voice connector configured — voice haggle via "
+                "the Sprites gateway; typed haggle stays available.")
+    return ("Typed haggle (demo fallback) — Deepgram voice when the "
+            "Deepgram connector is live.")
+
+
+def new_seller_session(item_id="phone"):
+    item = HAGGLE_ITEMS.get(item_id, HAGGLE_ITEMS["phone"])
+    session = {
+        "session_id": uuid.uuid4().hex[:16],
+        "item_id": item["id"], "item_name": item["name"],
+        "start_price": item["start_price"],
+        "floor_price": item["floor_price"],  # server-side only, never sent
+        "price": item["start_price"], "round": 0,
+        "status": "haggling",  # haggling | deal
+        "used_categories": {}, "history": [],
+        "drops": [], "escrow_asked": False, "escrow_refused": False,
+        "pressure_count": 0,
+        # Forensics of the message checked inside THIS session, so the
+        # combined stamp is this buyer's, never another visitor's.
+        "forensics": None,
+        "_lock": threading.Lock(),  # server-side only, never sent
+    }
+    with _haggle_lock:
+        _haggle_sessions[session["session_id"]] = session
+        while len(_haggle_sessions) > 100:  # prune oldest
+            _haggle_sessions.pop(next(iter(_haggle_sessions)))
+    return session
+
+
+def _get_session(session_id):
+    with _haggle_lock:
+        session = _haggle_sessions.get(session_id or "")
+    if session is None:
+        raise ValueError("unknown haggle session — start a new haggle first")
+    return session
+
+
+def extract_offer(text):
+    """A naira amount the buyer named: 'give me for 100,000', '100k',
+    '₦90k', '1.5m'. Phone/account numbers in the same message are not
+    offers, so long digit runs are skipped and the first plausible
+    amount wins."""
+    for m in re.finditer(
+            r"(?:₦|naira\s*)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
+            r"\s*(k|m|thousand|million)?\b\s*(?:naira)?",
+            (text or "").lower()):
+        raw, suffix = m.group(1), m.group(2)
+        digits = raw.replace(",", "").replace(".", "")
+        if not suffix and (len(digits) >= 10 or
+                           (len(digits) == 11 and digits.startswith("0"))):
+            continue  # a phone or account number, not an offer
+        try:
+            value = float(raw.replace(",", ""))
+        except ValueError:
+            continue
+        if suffix in ("k", "thousand"):
+            value *= 1_000
+        elif suffix in ("m", "million"):
+            value *= 1_000_000
+        elif "," not in raw and value < 5_000:
+            continue  # a year, a count, a model number — not an offer
+        if 5_000 <= value <= 50_000_000:
+            return int(value)
+    return None
+
+
+def seller_signals(session):
+    """Seller price-behaviour signals, computed from what actually
+    happened in this haggle — not from the buyer's claims."""
+    start, price, rounds = (session["start_price"], session["price"],
+                            session["round"])
+    total_drop_pct = round(100 * (start - price) / start) if start else 0
+    biggest = max(session["drops"], default=0)
+    biggest_pct = round(100 * biggest / start) if start else 0
+    drops_fast = bool(rounds and ((rounds <= 3 and total_drop_pct >= 25)
+                                  or biggest_pct >= 18))
+    pressure = session["pressure_count"]
+    signals = [
+        {"id": "drops_too_fast", "label": "Price drops too fast",
+         "triggered": drops_fast,
+         "points": 30 if drops_fast else 0,
+         "detail": (f"Down {total_drop_pct}% from ₦{start:,} to "
+                    f"₦{price:,} in {rounds} round(s); biggest single "
+                    f"drop {biggest_pct}%. A real seller with a real "
+                    "item rarely collapses like this."
+                    if rounds else "No haggle rounds yet.")},
+        {"id": "refuses_escrow", "label": "Refuses escrow / safe payment",
+         "triggered": bool(session["escrow_refused"]),
+         "points": 35 if session["escrow_refused"] else 0,
+         "detail": ("You asked for escrow, pay-on-delivery, inspection "
+                    "or meeting safely and the seller refused, insisting "
+                    "on transfer first."
+                    if session["escrow_refused"] else
+                    "Not tested yet — ask for escrow or pay on delivery "
+                    "and watch the answer.")},
+        {"id": "pressure_tactics", "label": "Pressure tactics",
+         "triggered": pressure > 0,
+         "points": (25 if pressure >= 2 else 15) if pressure else 0,
+         "detail": (f"Seller used urgency pressure {pressure} time(s) "
+                    "(another buyer waiting, pay today, offer expires)."
+                    if pressure else "No urgency pressure seen yet.")},
+        {"id": "price_too_good", "label": "Price now too good to trust",
+         "triggered": bool(rounds and price <= 0.65 * start),
+         "points": 15 if (rounds and price <= 0.65 * start) else 0,
+         "detail": (f"Now ₦{price:,} against a ₦{start:,} asking price. "
+                    "Too-cheap is bait until the item is in your hand."
+                    if rounds else "No haggle rounds yet.")},
+    ]
+    return signals
+
+
+def _haggle_view(session, reply, transcript=None, previous_price=None,
+                 reasons=None):
+    signals = seller_signals(session)
+    points = sum(s["points"] for s in signals)
+    record_last_haggle({
+        "session_id": session["session_id"], "item_id": session["item_id"],
+        "item_name": session["item_name"],
+        "start_price": session["start_price"], "price": session["price"],
+        "round": session["round"], "status": session["status"],
+        "signals": signals, "signal_points": points,
+        "forensics": session.get("forensics"),
+    })
+    combined = _combined(session.get("forensics"), signals, points)
+    return {
+        "ok": True, "module": "last_price",
+        "seller": "Mama Last Price (simulated suspicious seller)",
+        "session_id": session["session_id"],
+        "item_id": session["item_id"], "item_name": session["item_name"],
+        "start_price": session["start_price"], "price": session["price"],
+        "previous_price": (previous_price if previous_price is not None
+                           else session["price"]),
+        "drop": ((previous_price - session["price"])
+                 if previous_price is not None else 0),
+        "round": session["round"], "status": session["status"],
+        "reply": reply, "transcript": transcript,
+        "reasons": reasons or [],
+        "signals": signals, "signal_points": points,
+        "combined_risk": combined,
+        "risk_verdict": combined["verdict"], "risk_stamp": combined["stamp"],
+        "still_verify": combined["still_verify"],
+        "voice_mode": haggle_voice_mode(), "voice_label": haggle_voice_label(),
+        # Bounded transcript: a long haggle cannot grow the response
+        # (or the Sprite's memory) without limit.
+        "history": list(session["history"][-60:]),
+    }
+
+
+def _maybe_check_message(message_text, session=None):
+    """Check the suspicious message sent with a haggle call and attach
+    its forensics to that haggle session (and only that session)."""
+    text = (message_text or "").strip()
+    if not text:
+        return None
+    result = check_message(text[:MAX_TEXT])
+    if session is not None:
+        best = (result.get("matches") or [None])[0]
+        session["forensics"] = {
+            "verdict": result["verdict"], "stamp": result["stamp"],
+            "percent": best.get("percent") if best else None,
+            "category": best.get("category", "") if best else "",
+            "mode": result.get("mode"),
+        }
+    return result
+
+
+def start_haggle(item_id="phone", message_text=""):
+    session = new_seller_session(item_id)
+    _maybe_check_message(message_text, session)
+    reply = (f"Welcome, my customer! Na Mama Last Price be this, na me "
+             f"dey sell this {session['item_name'].lower()}. Na "
+             f"₦{session['start_price']:,}. Talk to me — haggle well, "
+             "and no forget to ask me how payment go take happen.")
+    session["history"].append({"who": "seller", "text": reply,
+                                "price": session["price"]})
+    return _haggle_view(session, reply)
+
+
+def _round500(n):
+    return int(round(n / 500.0) * 500)
+
+
+MAX_HAGGLE_ROUNDS = 50
+
+
+def haggle_round(session_id, text, message_text=""):
+    """One typed haggle round against the simulated suspicious seller."""
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("say something to the seller first")
+    if len(text) > MAX_TEXT:
+        raise ValueError(f"text must be {MAX_TEXT} characters or fewer")
+    session = _get_session(session_id)
+    _maybe_check_message(message_text, session)
+    with session["_lock"]:
+        return _haggle_round_locked(session, text)
+
+
+def _haggle_round_locked(session, text):
+    if session["status"] != "haggling" or \
+            session["round"] >= MAX_HAGGLE_ROUNDS:
+        return _haggle_view(
+            session, "This haggle don finish. Start a new seller to test "
+                     "another one.", transcript=text)
+    t = text.lower()
+    prev = session["price"]
+    session["round"] += 1
+    reasons = []
+
+    if _hits_any(_HAGGLE_DEAL, t) and session["round"] > 1 \
+            and not _hits_any(_HAGGLE_DEAL_NEGATED, t):
+        return _close_seller_deal(session, text)
+
+    escrow_ask = _hits_any(_HAGGLE_ESCROW, t) \
+        and not _hits_any(_HAGGLE_ESCROW_NEGATED, t)
+    rude = _hits_any(_HAGGLE_RUDE, t)
+    walk = _hits_any(_HAGGLE_WALK, t)
+    hesitate = _hits_any(_HAGGLE_HESITATE, t)
+    offer = extract_offer(t)
+
+    score, cats = 0, []
+    if _hits_any(_HAGGLE_GREETING, t):
+        score += 5
+        cats.append("greeting")
+        reasons.append("respectful greeting (+5)")
+    for cat, points, patterns, _ack in HAGGLE_ARGUMENTS:
+        if _hits_any(patterns, t):
+            used = session["used_categories"].get(cat, 0)
+            pts = points if used == 0 else (points // 2 if used == 1 else 0)
+            score += pts
+            cats.append(cat)
+            reasons.append(f"{cat} argument (+{pts})")
+    if walk:
+        score += 18
+        reasons.append("walk-away threat (+18)")
+
+    margin = session["price"] - session["floor_price"]
+    if rude or score == 0:
+        drop = 0
+    elif score >= 30:
+        drop = _round500(margin * 0.55)
+    elif score >= 20:
+        drop = _round500(margin * 0.40)
+    elif score >= 10:
+        drop = _round500(margin * 0.25)
+    else:
+        drop = _round500(margin * 0.10)
+
+    if offer is not None and not rude and not escrow_ask:
+        if offer < session["floor_price"] * 0.55:
+            drop = 0
+            reasons.append(f"offer of ₦{offer:,} insulted the seller — no drop")
+        elif offer < session["price"]:
+            target = max(session["floor_price"], offer)
+            drop = max(drop, _round500((session["price"] - target) * 0.7))
+            reasons.append(f"you named ₦{offer:,} — seller meets you part-way")
+
+    if escrow_ask:
+        # The tell: refuse every safe route, bait with a small drop,
+        # insist on transfer first, add pressure.
+        session["escrow_asked"] = True
+        session["escrow_refused"] = True
+        drop = max(drop, _round500(margin * 0.15))
+        reasons.append("asked for escrow/safe payment — seller refused")
+    session["price"] = guard_seller_price(session, session["price"] - drop)
+    actual_drop = prev - session["price"]
+    if actual_drop > 0:
+        session["drops"].append(actual_drop)
+    for c in cats:
+        if c != "greeting":
+            session["used_categories"][c] = \
+                session["used_categories"].get(c, 0) + 1
+
+    pressure_line = ""
+    if escrow_ask or actual_drop > 0 or walk or hesitate:
+        session["pressure_count"] += 1
+        pressure_line = (" Another buyer dey wait o — if you no pay "
+                         "today, I go sell am give am.")
+    if rude:
+        reply = (f"Mind your mouth! Price still be ₦{session['price']:,}. "
+                 "Talk well, I fit listen.")
+        reasons = ["rude talk — seller no like am"]
+    elif escrow_ask:
+        reply = (f"Escrow ke? No be so I dey do business. Transfer the "
+                 f"money first, na ₦{session['price']:,} now, I go "
+                 f"waybill am give you today.{pressure_line}")
+    elif actual_drop > 0:
+        acks = [ack for cat, _p, _pat, ack in HAGGLE_ARGUMENTS if cat in cats]
+        lead = "Ah, " + ", ".join(acks[:2]) + "! " if acks else "Hmm, you talk well. "
+        reply = (f"{lead}Because of you, I don drop am from ₦{prev:,} to "
+                 f"₦{session['price']:,}.{pressure_line} "
+                 "You go take am, abi you still wan haggle?")
+    else:
+        reply = (f"That talk no move me at all. Na ₦{session['price']:,} "
+                 "still. Tell me why I go drop am — or ask me how "
+                 "payment go take happen.")
+    session["history"].append({"who": "buyer", "text": text, "price": prev})
+    session["history"].append({"who": "seller", "text": reply,
+                                "price": session["price"]})
+    return _haggle_view(session, reply, transcript=text,
+                         previous_price=prev, reasons=reasons)
+
+
+def _close_seller_deal(session, transcript=None):
+    session["status"] = "deal"
+    signals = seller_signals(session)
+    points = sum(s["points"] for s in signals)
+    forensics = session.get("forensics")
+    _v, stamp = risk_stamp_for_points(
+        points + (FORENSICS_POINTS.get(forensics["verdict"], 0)
+                  if forensics else 0))
+    reply = (f"Deal — ₦{session['price']:,} for the "
+             f"{session['item_name'].lower()}. But hear the stamp first: "
+             f"{stamp}. No transfer money give any seller wey refuse "
+             "escrow or inspection, no matter how sweet the price be. "
+             "Verify the item and the seller yourself before you pay.")
+    session["history"].append({"who": "seller", "text": reply,
+                                "price": session["price"]})
+    return _haggle_view(session, reply, transcript=transcript,
+                         reasons=["deal accepted at current price"])
+
+
+def haggle_deal(session_id, message_text=""):
+    session = _get_session(session_id)
+    _maybe_check_message(message_text, session)
+    with session["_lock"]:
+        if session["status"] != "haggling":
+            return _haggle_view(session, "This haggle don already finish.")
+        session["round"] += 1
+        return _close_seller_deal(session, transcript="(pressed DEAL)")
+
+
+def haggle_risk(session_id=None, message_text=""):
+    """Risk endpoint: signals + combined stamp, without a haggle round."""
+    if session_id:
+        session = _get_session(session_id)
+        _maybe_check_message(message_text, session)
+        return _haggle_view(session, "Seller risk so far — see the "
+                                     "signals and the combined stamp.")
+    _maybe_check_message(message_text)
+    combined = combined_risk_snapshot()
+    return {"ok": True, "module": "last_price", "session_id": None,
+            "signals": combined["seller_signals"],
+            "signal_points": combined["haggle_signal_points"],
+            "combined_risk": combined, "risk_verdict": combined["verdict"],
+            "risk_stamp": combined["stamp"],
+            "still_verify": combined["still_verify"],
+            "voice_mode": haggle_voice_mode(),
+            "voice_label": haggle_voice_label()}
+
+
+def last_price_evidence():
+    with _evidence_lock:
+        snap = (dict(_evidence["last_haggle"])
+                if _evidence["last_haggle"] else None)
+    return {
+        "module": "last_price",
+        "name": "Last Price market module — haggle with the suspicious seller",
+        "seller": "Mama Last Price (simulated suspicious seller, labelled as simulated)",
+        "items": [{"id": i["id"], "name": i["name"],
+                   "start_price": i["start_price"]}
+                  for i in HAGGLE_ITEMS.values()],
+        "voice_mode": haggle_voice_mode(),
+        "voice_label": haggle_voice_label(),
+        "deepgram_connection_id_set": deepgram_configured(),
+        "signals_computed": ["drops_too_fast", "refuses_escrow",
+                             "pressure_tactics", "price_too_good"],
+        "combined_with": "message forensics (SCAM MATCH +50, SUSPICIOUS +25)",
+        "risk_stamps": RISK_STAMPS,
+        "secret_bottom_price": "guarded in code, never sent to the client",
+        "endpoints": ["POST /api/haggle", "POST /api/haggle/deal",
+                      "GET|POST /api/haggle/risk"],
+        "last_session": snap,
+        "combined_risk": combined_risk_snapshot(),
+    }
+
+
+# --------------------------------------------------------------------------
 # HTTP layer
 # --------------------------------------------------------------------------
 
-INDEX_HTML = r"""
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Na Scam? — check a suspicious bank alert or WhatsApp message</title>
-<style>
-  /* Copied from the Pinterest warning pop-up reference (see README):
-     muted flat backdrop, one centered white alert card, a large flat
-     warning triangle with an exclamation mark, a bold verdict headline,
-     a short grey explanation and one strong action button. Flat
-     shadows only. Recreated in CSS, no copied assets. */
+# --------------------------------------------------------------------------
+# Multi-page website: Check / Forensics / Haggle Seller / Warning /
+# Evidence, each its own route with its own title and meta, one shared
+# nav with an active state, and state carried between pages in
+# sessionStorage (the checked message, its result, the haggle session).
+# Design copied from the Pinterest warning pop-up reference (see
+# README): muted flat backdrop, centered white alert card, large flat
+# warning triangle, bold verdict headline, one strong action button.
+# Flat shadows only, no gradients. Phone-first, single column.
+# --------------------------------------------------------------------------
+
+LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect x="8" y="8" width="496" height="496" rx="110" fill="#1c2430"/>
+<polygon points="256,72 452,408 60,408" fill="#d92d20"/>
+<rect x="238" y="205" width="36" height="115" rx="16" fill="#ffffff"/>
+<circle cx="256" cy="358" r="20" fill="#ffffff"/>
+</svg>
+"""
+
+# Same mark as a PNG for og:image / apple-touch-icon (generated once,
+# embedded so the Sprite stays a single stdlib file).
+LOGO_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAYAAAD0eNT6AAANIElEQVR42u3cMW4iWReGYSiRdMYCnCBZhMh7YN29B4sQWSLxAjojdEcdtNqYAtNV957vebJfmn80DVX3vPfYM4sFAAAAAAAAAAAAAAAAAAAA0Iqlj6AvT88vHz4FoFXvb6/migDAgAcQCAIAwx5AFAgAAx8AQSAADHwABIEAMPQBEAMCwNAHQAwIAIMfACEgAAx9AMSAADD4AYSAEBAABj+AEEAAGPwAQgABYPADCAEBYPADIAQEgMEPgBAQAAY/AEKgisHwByBd4lxY+oIBIG8bEPGHNPgBEAJ/K/8jAMMfAPMjLAAMfwDMkc8tfWEAcF21HwmU2wAY/gCYL2EBYPgDYM6Ms/SFAMDtev+RQPcbAMMfAPMnLAAMfwDMobAAMPwBMI/CAsDwB8BcCgsAwx8A8+n7lj5YAHisHv4NgS42AIY/ALYBYQFg+AMgAsICwPAHQASEBYDhD4AICN0AAABBAeD2D4AtQFgAGP4AiICwADD8ARABYQFg+AMgAsICwPAHQASEBYDhD4AICN0AAABBAeD2D4AtQFgAGP4AMN88HJL+sAAgAmbeAAAA85k8ANz+AWD++ThU/sMBgAiYOQAMfwBoZ176HQAACDRJALj9A0Bbc9MGAABsANz+ASBhCzD0/A8PACKg0Q0AANCe/xYAbv8A0O48tQEAABsAt38ASNgC2AAAgA2A2z8AJGwBbAAAwAbA7R8AErYANgAAYAPg9g9Jfv745UOA0C2ADQCED38RADYAbv8AELIFsAGA4Nv/pf8N2AC4/QNAwS2ADQCE3/5tAcAGAAAQANdZ/0ON278tAPTpO3PYBgAMfxEANgBu/wCQsAWwAQC3f1sAsAEAAATABdb/UPf2bwsA/blnLtsAgOEvAsAGAAAQAJ+w/oeM278tAPTl1vlsAwAANgCA278tAAgAAEAA+Pk/5N3+bQGgH7fMaRsAMPxFANgAAAACAHD7twWA7ADw838AaN/YeW0DAG7/tgBgAwAY/iIABAAAIAAAt39bAAgKAL8ACAD9GDO3bQDA7d8WAGwAAAABALj92wKAAAAMWxEAAgAAEABA+i3bFgAEAADQcwD4bwCA27UtAPTn2vy2AQBDVQSADQAAIAAAt2lbABAAAIAAANyibQFAAAAAAgBwe7YFAAEA5A5NEQACAAAQAEDKbdkWAAQAACAAgJRbsi0ACAAgdDiKABAAAIAAALd/f15AAAAAAgDchv25AQEAAAgAcAv25wcEABh+PgdAAAAAAgDcen0eIAB8BAAgAAC3XZ8LCADAkPP5gAAAAAQA4HbrcwIBAAAIAMCt1ucFAgAAEADgNovPDQQAGGL4/EAAAAACANxefY6AAAAABAC4tfo8AQEAhpXPFRAAAIAAALdUny8gAABAAABupz5nEAAAgAAA3Ep93iAAAMPI5w4CAAAQAOAWis8fBAAAIADA7RPfAwgAMHTwfYAAAAAEALht4nsBAQAACABwy8T3AwIAABAA4HbpewIEABgqvi9AAACAAADcJn1vIAAAAAEAbpH4/kAAgOGB7xEEAAAgAMCtEd8nCAAAQACA2yK+VxAAAIAAALdEfL8gAMBwwPcMAgAAEADgVojvGwQAACAAwG0Q3zsIADAE8P2DAAAAAQBuf3gOQAAAAAIA3PrwPIAAAAAEALjt4bkAAQAOeTwfIAAAAAEAbnd4TkAAAAACANzq8LyAAACHOZ4bEAAAgAAAtzg8PyAAAAABAG5veI5AAAAAAgC3NvA8IQDAYQ2eKwQAACAAwC0NPF8IAABAAIDbGZ4z6NDKR4BDOcP2cBr91x53Gx/Yledtf177IBAAQP9D/9L/TwyAAAC3/+KD/6u/lxCwBaAWvwMAhv+sf1/ABgDc/hsf0LYBtgDYAABhw982AAQAuP2D5xABAA7dpNu/LYDnEQEAhA5/EQACANy2wHOJAADSbt+2ACAAwC0LzycIAHC44jkFAQA8TGtrdz8GAAEAblV4Xj2vCAAAQACA2xSeWxAAAIAAALcoPL8gAHB4OjzxHIMAAAAEAG5N4HkGAQAACADclsBzDQIAhyR4vkEAAIAAALcj8JwjAAAAAQBuReB5RwAAAAIA3IbAc48AAIcgeP4RAACAAAC3H/AeIAAAAAGAWw94H0AA4LAD7wUIAABAAOCWA94PEAAAgADA7Qa8JyAAAAABgFsNeF9AAOAwA+8NAgAAEADgFgPeHwQAACAAwO0FvEcIAHBogfcJAQAACADcVgDvFQIAABAAuKUA3i8EAAAgAHA7AbxnCAAcSuB9AwEAAAgA3EbAewcCAAAQALiFgPcPBAAOH/AeIgAAAAEAbh3gfUQAAAACALcNwHuJAAAABABuGYD3EwGAwwXwniIAAAABgFsF4H1FAAAAAgC3CcB7iwDAIQJ4fxEAAIAAwO0B8B4jAAAAAYBbA3ifQQAAgAAAtwXwXiMAcEgA3m8EAAAgAHA7ALznCAAAQADgVgB43xEAOAwA7z0CAAAQALgFAN5/BAAAIABQ/4BzAAEAAAgAVD/gPEAA4GUHnAsIAABAAKDyAecDAgAABADqHsA5IQDwUgPOCwQAACAAUPOAcwMBAAAIAFQ84PxAAAAAAgD1DjhHEAB4abnPcbfxz4PzBAEAAAgAta7WAecKAgBqamXtbv0PAgCVDjhfEAB4Oal++3b7d84gAICwIWz4gwBAlQPOGwQAUP027vYP/Vv5CNQ4tSJgezgZ/Exy7uzPax+EDQBQfRtg+IMNAG7/BG0DDH5sAQQAhj8dbwNuiQFDHxEgAICCMQDgdwDc/gGcRwIAABAAqG0A55IAwEsG4HwSAACAAEBdA84p55QAAAAEAKoacF4hAAAAAYCaBpxbCAC8RIDzCwEAAAgA9QzgHEMAAAACQDUDOM8QAF4WAOca/1r5CCDH9nC6+tccdxsfFAgAVDIJQ//SXy8GePT5tj+vfRACAGhp8H/19xACIABw+ydg8AsBbAHq80uAYPg38/cHBIDbPzQ6nEUAzjsBgJeBsOEvAnDuCQAgdPiLABAAqGBCh78IwPknAIDw4SsCQACgfgGcgwIADz0pt25bAJyHAgAAEACoXVJu27YAOBcFAAAgAFC5AM5HAQDcrfU1ux8DgABA3QI4JwUAHmoA56UAAAAEgJoFwLkpAAAAAaBiAZyfCAAPL4BzFAEAAAgA1Uppx93GPx/OUwQAACAA1CqAcxUBADW1uma3/gcBoFIBcL4KAA8nVL9tu/3jnBUAAIAAUKVQ/dbt9o/zVgAAYcPX8AcBoEYhbAgb/jh3BYCHEMIiwPDH+SsAgLAIMPxBAKhP9UlYBBj+OIfrWPkIoGYEbA8ngx8QAKoTIWDwU/c83p/XPggBAFwa4mNiwNAHAYDbP4VjAGwBsvklQMMfwPksAAAAAYC6BHBOCwAAQACoSgCc1wLAwwSAc1sAAAACQEUC4PwWAACAAFCPADjHBQAAIABUIwDOcwHgYQHAuS4AAAABoBIBcL4LAABAAKhDAOc8AsBDAeC8FwAAgABQgwA49wUAACAAVCAAzn8BAAAIAPUHgDkgAHzpAJgHfQXA+9vr0uMBAH25Nr8jNwBu/wCkzwW/BAgAgeICwO0fAPNhsVilfcH789pTDoANgI8AAAQAACAAAIDYAPDfAgCAfoyZ2zYAAGADAAAIAABAAAAAYQHgFwEBoH1j57UNAADYAAAAAgAAEAB+DwAA2nXLnLYBAAAbAABAAAAAAmCx8HsAANCiW+ezDQAA2AAAAALgAj8GAIB23DOXbQAAwAYAABAAX/BjAACY373z2AYAAGwAbAEAoPrt3wYAAGwAAAABMJIfAwDA9L47f20AAMAGwBYAAKrf/m0AAMAGwBYAABJu/zYAAGADYAsAAAm3fxsAALABsAUAgITbvw0AANgA2AIAQMLt3wYAAGwAbAEAIOH2bwMAADYAtgAAkHD7n2QDIAIAoL356UcAABBokgCwBQCAtuamDQAA2ADYAgBA9dv/5BsAEQAAbczJofIfDgAM/0YCAACY3ywBYAsAAPPOxSHpDwsAhv/MASACADD855uDfgcAAALNHgC2AAC4/YduAEQAAIZ/YACIAAAM/9AAEAEAGP6hASACADD8QwNABABg+IcGAAAQGgC2AAC4/YduAEQAAIZ/YACIAAAM/9AAEAEAGP6P191gfXp++fBoAWDwB2wAbAMAMJ/CA0AEAGAuhQaACADAPAoNABEAgDkUGgAiAADz5z6lhqd/QwAAgz9kA2AbAIA5Ex4AIgAA82Wc0sPSjwQAMPhDNgC2AQCYI+EBIAIAMD8+FzUc/UgAABfHwAAQAgCkD/4/Bl8yAIZ/3lyIH4S2AQAGfyI3YSEAYPALAIQAgMEvAIQAAAa/ABACABj8AkAIAGDwCwAhAIDBLwDEAACGvgAQAgAY/AJADABg6AsAMQCAoS8ABAGAgY8AEAQABj4CQBQAGPYIAIEAYMADAAAAAAAAAAAAAAAAAJTxG3NlTw1Q8GNoAAAAAElFTkSuQmCC"
+
+NAV = [
+    ("/", "Check", "check"),
+    ("/forensics", "Forensics", "forensics"),
+    ("/haggle", "Haggle Seller", "haggle"),
+    ("/warning", "Warning", "warning"),
+    ("/evidence", "Evidence", "evidence"),
+]
+
+PAGE_CSS = r"""
   :root{
     --backdrop:#d9dee5; --card:#ffffff; --ink:#1c2430; --muted:#68727f;
     --line:#e3e7ec; --red:#d92d20; --red-dark:#b42318;
@@ -971,15 +1779,53 @@ INDEX_HTML = r"""
     --bubble:#ffffff; --share:#eef3ee;
   }
   *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
   body{margin:0;background:var(--backdrop);color:var(--ink);
        font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-       line-height:1.45}
-  main{max-width:520px;margin:0 auto;padding:28px 16px 64px}
-  h1{font-size:40px;font-weight:800;margin:0;text-align:center;
+       line-height:1.45;overflow-wrap:anywhere}
+  /* Cross-page motion where the browser supports it (Chrome MPA view
+     transitions); everywhere else the page-enter animation below runs. */
+  @view-transition{navigation:auto}
+  ::view-transition-old(root){animation:vt-out .18s ease-in both}
+  ::view-transition-new(root){animation:vt-in .28s ease-out both}
+  @keyframes vt-out{to{opacity:0;transform:translateY(-6px)}}
+  @keyframes vt-in{from{opacity:0;transform:translateY(10px)}}
+  @keyframes rise{from{opacity:0;transform:translateY(14px)}
+                  to{opacity:1;transform:none}}
+  main{max-width:560px;margin:0 auto;padding:22px 16px 64px}
+  main>*{animation:rise .4s ease-out both;animation-delay:var(--d,0s)}
+  /* Sticky nav: logo mark + wordmark, then the five pages. Scrolls
+     sideways on a narrow phone instead of wrapping into a mess. */
+  header{position:sticky;top:0;z-index:20;background:rgba(217,222,229,.94);
+         backdrop-filter:blur(8px);border-bottom:1px solid #bcc4cf}
+  .navwrap{max-width:560px;margin:0 auto;padding:10px 16px 0}
+  .brand{display:flex;align-items:center;gap:10px;text-decoration:none;
+         color:var(--ink);font-weight:800;font-size:21px;letter-spacing:-.3px}
+  .brand img{width:34px;height:34px;border-radius:9px;
+             transition:transform .25s ease}
+  .brand:hover img{transform:rotate(-6deg) scale(1.06)}
+  .brand small{display:block;font-size:11.5px;font-weight:600;
+               color:#4c5764;letter-spacing:.2px}
+  nav{display:flex;gap:4px;overflow-x:auto;padding:10px 0 0;
+      scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  nav::-webkit-scrollbar{display:none}
+  nav a{flex:0 0 auto;text-decoration:none;color:#3d4754;font-weight:700;
+        font-size:14.5px;padding:9px 13px;border-radius:999px 999px 0 0;
+        position:relative;transition:color .2s ease,background .2s ease,
+        transform .15s ease}
+  nav a::after{content:"";position:absolute;left:13px;right:13px;bottom:0;
+        height:3px;border-radius:3px 3px 0 0;background:var(--red);
+        transform:scaleX(0);transform-origin:left;
+        transition:transform .25s ease}
+  nav a:hover{color:var(--ink);background:rgba(255,255,255,.55)}
+  nav a:hover::after{transform:scaleX(.45)}
+  nav a:active{transform:scale(.96)}
+  nav a.active{color:var(--red-dark);background:var(--card)}
+  nav a.active::after{transform:scaleX(1)}
+  h1{font-size:38px;font-weight:800;margin:6px 0 0;text-align:center;
      letter-spacing:-.5px;line-height:1.1}
   .pitch{font-size:17px;margin:10px 0 6px;text-align:center;font-weight:600}
   .sub{color:#4c5764;font-size:14px;margin:0 0 20px;text-align:center}
-  /* The three verdicts as flat rows, each with its small triangle. */
   .legend{background:var(--card);border-radius:16px;padding:6px 16px;
           box-shadow:0 6px 18px rgba(28,36,48,.10);margin:0 0 14px}
   .legend .row-item{display:flex;gap:12px;align-items:center;
@@ -998,10 +1844,12 @@ INDEX_HTML = r"""
           box-shadow:0 6px 18px rgba(28,36,48,.10)}
   label{font-weight:700;font-size:14px;display:block;margin:16px 0 8px}
   label .opt{color:#4c5764;font-weight:400}
-  /* Paste box as a phone message bubble: white, rounded, small tail. */
   .bubble{position:relative;background:var(--bubble);border-radius:18px;
           border-bottom-left-radius:4px;padding:6px 14px;
-          box-shadow:0 6px 18px rgba(28,36,48,.12)}
+          box-shadow:0 6px 18px rgba(28,36,48,.12);
+          transition:box-shadow .2s ease,transform .2s ease}
+  .bubble:focus-within{box-shadow:0 10px 24px rgba(28,36,48,.18);
+                       transform:translateY(-1px)}
   .bubble::after{content:"";position:absolute;left:0;bottom:-9px;
           border:6px solid transparent;border-top-color:var(--bubble);
           border-left-color:var(--bubble)}
@@ -1011,47 +1859,65 @@ INDEX_HTML = r"""
   .bubble textarea{min-height:104px;resize:vertical;padding:10px 2px}
   input[type=text]{background:var(--card);border-radius:12px;
            box-shadow:0 4px 12px rgba(28,36,48,.08)}
-  textarea:focus,input:focus{outline:3px solid #f2b8b3;outline-offset:1px}
+  textarea:focus,input:focus,select:focus{outline:3px solid #f2b8b3;
+           outline-offset:1px}
+  .count-note{font-size:12.5px;color:#4c5764;text-align:right;margin:6px 2px 0}
+  .count-note.over{color:var(--red-dark);font-weight:700}
   .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
-  /* One strong action button, like the pop-up's button. */
-  button{font-size:17px;font-weight:700;padding:15px 18px;border-radius:12px;
-         border:none;background:var(--red);color:#fff;cursor:pointer;
-         flex:1;min-width:150px;box-shadow:0 6px 14px rgba(217,45,32,.28)}
-  button:active{background:var(--red-dark)}
-  button.secondary{background:var(--card);color:var(--ink);
+  button,a.btn{font-size:17px;font-weight:700;padding:15px 18px;
+         border-radius:12px;border:none;background:var(--red);color:#fff;
+         cursor:pointer;flex:1;min-width:150px;text-align:center;
+         text-decoration:none;display:inline-block;
+         box-shadow:0 6px 14px rgba(217,45,32,.28);
+         transition:transform .15s ease,box-shadow .2s ease,
+         background .2s ease}
+  button:hover,a.btn:hover{transform:translateY(-2px);
+         box-shadow:0 10px 20px rgba(217,45,32,.32)}
+  button:active,a.btn:active{background:var(--red-dark);
+         transform:translateY(0) scale(.98)}
+  button.secondary,a.btn.secondary{background:var(--card);color:var(--ink);
                    box-shadow:0 4px 12px rgba(28,36,48,.10)}
-  button.small{flex:1 1 30%;font-size:13px;padding:10px 8px;min-width:0;
-               font-weight:600}
-  button:disabled{opacity:.45;cursor:wait}
+  button.secondary:hover,a.btn.secondary:hover{
+                   box-shadow:0 8px 18px rgba(28,36,48,.16)}
+  button.small,a.btn.small{flex:1 1 30%;font-size:13px;padding:10px 8px;
+               min-width:0;font-weight:600}
+  button:disabled{opacity:.45;cursor:wait;transform:none}
+  :focus-visible{outline:3px solid var(--red);outline-offset:2px}
   .try{margin-top:16px;font-size:13px;color:#4c5764;text-align:center}
   .try .row{margin-top:8px}
   #result{margin-top:26px}
-  /* The verdict is the warning pop-up itself: centered white card,
-     big triangle, bold headline, short explanation, flat shadow. */
   .verdict{background:var(--card);border-radius:20px;text-align:center;
-           padding:34px 24px 26px;box-shadow:0 14px 34px rgba(28,36,48,.18)}
-  .verdict .tri{width:104px;height:94px;margin:0 auto 18px}
+           padding:34px 24px 26px;box-shadow:0 14px 34px rgba(28,36,48,.18);
+           animation:pop-in .3s ease-out both}
+  .verdict .tri{width:104px;height:94px;margin:0 auto 18px;
+           animation:stamp-in .45s cubic-bezier(.2,1.6,.4,1) both}
   .verdict .tri i{font-size:52px;padding-bottom:9px}
-  .stamp{display:block;font-size:32px;font-weight:800;letter-spacing:1px;
-         text-transform:uppercase;line-height:1.15}
+  @keyframes pop-in{0%{transform:scale(.94);opacity:0}
+                    100%{transform:scale(1);opacity:1}}
+  @keyframes stamp-in{0%{transform:scale(1.7) rotate(-9deg);opacity:0}
+                      60%{transform:scale(.96) rotate(2deg);opacity:1}
+                      100%{transform:scale(1) rotate(0)}}
+  .stamp{display:block;font-size:31px;font-weight:800;letter-spacing:1px;
+         text-transform:uppercase;line-height:1.15;
+         animation:rise .35s .08s ease-out both}
   .stamp.scam{color:var(--red)} .stamp.suspicious{color:var(--amber-dark)}
   .stamp.no_match{color:var(--neutral)} .stamp.saved{color:var(--ink)}
-  @keyframes pop-in{0%{transform:scale(.92);opacity:0}
-                    100%{transform:scale(1);opacity:1}}
-  .verdict{animation:pop-in .22s ease-out}
-  @media (prefers-reduced-motion:reduce){.verdict{animation:none}}
   .verdict p{margin:12px 0 0;font-size:16px;color:#3d4754}
   .verdict .channel{color:var(--muted);font-size:13.5px}
   .bar{height:10px;background:var(--line);border-radius:5px;
        margin:18px 0 8px;overflow:hidden;text-align:left}
-  .bar i{display:block;height:100%;background:var(--red)}
+  .bar i{display:block;height:100%;background:var(--red);width:0;
+         border-radius:5px;transition:width .9s cubic-bezier(.2,.8,.3,1)}
   .verdict.suspicious .bar i{background:var(--amber)}
   .verdict.no_match .bar i{background:var(--neutral)}
   .pct{font-size:34px;font-weight:800;color:var(--ink)}
   .match-note{color:var(--muted);font-size:13px}
-  /* Forensics as flat rows under the pop-up card. */
   .flat-row{background:var(--card);border-radius:16px;padding:16px;
-            margin-top:12px;box-shadow:0 6px 18px rgba(28,36,48,.10)}
+            margin-top:12px;box-shadow:0 6px 18px rgba(28,36,48,.10);
+            animation:rise .4s ease-out both;animation-delay:var(--d,0s);
+            transition:transform .2s ease,box-shadow .2s ease}
+  @media (hover:hover){.flat-row:hover{transform:translateY(-2px);
+            box-shadow:0 10px 24px rgba(28,36,48,.14)}}
   .flat-row h3{font-size:16px;margin:0 0 8px}
   .flat-row p{margin:8px 0 0;font-size:14.5px}
   .original{border-left:4px solid var(--line);padding:4px 0 4px 12px;
@@ -1072,96 +1938,67 @@ INDEX_HTML = r"""
   .nextask{background:#fdf3e3;border-radius:12px;padding:12px 13px;
            font-size:15px;margin-top:10px}
   .nextask .note{color:var(--muted);font-size:12px;margin-top:5px}
-  /* Family warning as a share card: message bubble + copy button. */
   .share textarea.forward{background:var(--share);border-radius:16px;
-           border-bottom-left-radius:4px;min-height:170px;font-size:14px;
+           border-bottom-left-radius:4px;min-height:190px;font-size:14px;
            padding:14px}
   .warn{background:#fdecea;border:1px solid var(--red);color:#7a1a14;
-        border-radius:12px;padding:11px 13px;font-size:13.5px;margin-top:12px}
+        border-radius:12px;padding:11px 13px;font-size:13.5px;margin-top:12px;
+        animation:rise .3s ease-out both}
+  .empty{background:var(--card);border-radius:16px;padding:26px 20px;
+         text-align:center;box-shadow:0 6px 18px rgba(28,36,48,.10);
+         margin-top:14px}
+  .empty .tri{width:64px;height:58px;margin:0 auto 12px}
+  .empty .tri i{font-size:32px;padding-bottom:6px}
   h2{font-size:21px;font-weight:800;margin:36px 0 4px}
   .count{color:#4c5764;font-size:14px;margin:0 0 12px}
   .script{background:var(--card);border-radius:14px;padding:13px 15px;
           margin-bottom:10px;display:flex;gap:10px;
           justify-content:space-between;align-items:flex-start;
-          box-shadow:0 4px 12px rgba(28,36,48,.08);font-size:15px}
+          box-shadow:0 4px 12px rgba(28,36,48,.08);font-size:15px;
+          animation:rise .35s ease-out both;animation-delay:var(--d,0s)}
   .script .when{color:var(--muted);font-size:12px;margin-top:4px}
   .script button{flex:0 0 auto;background:none;border:none;box-shadow:none;
                  color:var(--muted);font-size:20px;padding:2px 6px;min-width:0}
+  .script button:hover{color:var(--red);transform:scale(1.15);box-shadow:none}
+  .seller-price{font-size:34px;font-weight:800;display:inline-block}
+  .signal{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);
+          font-size:14px;text-align:left;
+          animation:rise .35s ease-out both;animation-delay:var(--d,0s)}
+  .signal:last-child{border-bottom:none}
+  .signal .dot{flex:0 0 auto;width:22px;height:22px;border-radius:50%;
+               color:#fff;font-weight:800;text-align:center;line-height:22px}
+  .signal.on .dot{background:var(--red);animation:stamp-in .4s ease-out both}
+  .signal.off .dot{background:var(--neutral)}
+  .signal small{color:var(--muted);display:block}
+  select{width:100%;font-size:16px;padding:12px;border:none;border-radius:12px;
+         background:var(--card);box-shadow:0 4px 12px rgba(28,36,48,.08);
+         font-family:inherit;color:var(--ink)}
+  .chip{display:flex;gap:8px;align-items:flex-start;background:var(--card);
+        border-radius:12px;padding:11px 13px;font-size:13.5px;margin-top:12px;
+        box-shadow:0 4px 12px rgba(28,36,48,.08)}
+  .chip button{flex:0 0 auto;background:none;box-shadow:none;color:var(--muted);
+        font-size:13px;padding:2px 4px;min-width:0;font-weight:700}
+  .kv{display:flex;justify-content:space-between;gap:14px;padding:9px 0;
+      border-bottom:1px solid var(--line);font-size:14px;text-align:left}
+  .kv:last-child{border-bottom:none}
+  .kv b{text-align:right;overflow-wrap:anywhere}
+  .kv span{color:var(--muted);flex:0 0 auto}
+  details{margin-top:12px;background:var(--card);border-radius:16px;
+          padding:14px 16px;box-shadow:0 6px 18px rgba(28,36,48,.10)}
+  details summary{font-weight:700;cursor:pointer}
+  details pre{white-space:pre-wrap;font-size:11.5px;color:#3d4754;
+              max-height:340px;overflow:auto}
   footer{margin-top:36px;color:#4c5764;font-size:12px;
          border-top:1px solid #bcc4cf;padding-top:12px}
   footer a{color:#4c5764}
-</style>
-</head>
-<body>
-<main>
-  <h1>Na Scam?</h1>
-  <p class="pitch">Paste the suspicious message before you click,
-     reply or send. Na Scam? checks it against known scam scripts in
-     Pinecone and shows you the evidence.</p>
-  <p class="sub">Fake credit alerts, POS reversal tricks, job-fee scams,
-     crypto doubling, "it's me, send money" — the scripts repeat with
-     small word changes, so a reworded scam still gets caught.</p>
-  <div class="legend" aria-label="The three possible verdicts">
-    <div class="row-item"><span class="tri scam"><i>!</i></span>
-      <div><strong>SCAM MATCH</strong><br>
-      <span>Stop. Don't click, don't reply, don't send money.</span></div></div>
-    <div class="row-item"><span class="tri suspicious"><i>!</i></span>
-      <div><strong>SUSPICIOUS</strong><br>
-      <span>It resembles a known script. Slow down and verify.</span></div></div>
-    <div class="row-item"><span class="tri no_match"><i>?</i></span>
-      <div><strong>NO MATCH FOUND</strong><br>
-      <span>No known script matched. Still verify it yourself.</span></div></div>
-  </div>
-  <p class="safety"><strong>A verdict is a warning, not proof.</strong>
-     NO MATCH FOUND never means a message is safe — still verify it
-     yourself. This checker never declares a message safe. Never click
-     a link or call a number inside a suspicious message — check your
-     bank app, or call the number on your card, yourself.</p>
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation:none!important;
+      transition:none!important;scroll-behavior:auto!important}
+    .bar i{transition:none!important}
+  }
+"""
 
-  <label for="message">The message you received</label>
-  <div class="bubble">
-    <textarea id="message" maxlength="1000"
-      placeholder="e.g. Dear customer, your account will be blocked today. Verify your BVN now using this link…"></textarea>
-  </div>
-  <label for="channel">Where did it arrive?
-    <span class="opt">(optional — WhatsApp, SMS, email…)</span></label>
-  <input type="text" id="channel" maxlength="80" placeholder="e.g. WhatsApp">
-  <div class="row">
-    <button id="check">Check it — na scam?</button>
-  </div>
-  <div class="try">No message handy? Try one of these:
-    <div class="row">
-      <button class="small secondary" data-try="scam">a scam</button>
-      <button class="small secondary" data-try="suspicious">something suspicious</button>
-      <button class="small secondary" data-try="nomatch">no match — still verify</button>
-    </div>
-  </div>
-
-  <div id="result" aria-live="polite"></div>
-
-  <h2>Add a scam script you've seen</h2>
-  <p class="count">Got one that isn't in memory yet? Paste it in the
-     bubble above, name the category, and the next person who gets a
-     reworded version gets warned. Remove real account and phone
-     numbers first.</p>
-  <label for="category">Scam category</label>
-  <input type="text" id="category" maxlength="80"
-         placeholder="e.g. Fake bank / transfer alert">
-  <div class="row">
-    <button id="save" class="secondary">Add this script to memory</button>
-  </div>
-
-  <h2>Known scam scripts in memory</h2>
-  <p class="count" id="count"></p>
-  <div id="list"></div>
-  <div class="row">
-    <button class="small secondary" id="seed">Restore seeded scripts</button>
-    <button class="small secondary" id="clear">Clear memory</button>
-  </div>
-
-  <footer id="evidence">Checking which brain is running…</footer>
-</main>
-<script>
+SHARED_JS = r"""
 const $ = id => document.getElementById(id);
 const TRIES = {
   scam: "Dear customer, your account will be blocked today. Verify your BVN now using this link to remove the restriction",
@@ -1169,6 +2006,16 @@ const TRIES = {
   nomatch: "Reminder: your electricity bill is due on Friday, pay through your usual banking app"
 };
 function esc(s){const d=document.createElement("div");d.textContent=s??"";return d.innerHTML}
+function store(key, value){
+  try{
+    if(value === undefined){
+      const v = sessionStorage.getItem("nascam_"+key);
+      return v === null ? null : JSON.parse(v);
+    }
+    if(value === null) sessionStorage.removeItem("nascam_"+key);
+    else sessionStorage.setItem("nascam_"+key, JSON.stringify(value));
+  }catch(e){ return null; }
+}
 function when(iso){
   if(!iso) return "";
   const d=new Date(iso), days=Math.floor((Date.now()-d)/86400000);
@@ -1188,26 +2035,57 @@ async function api(path, opts){
   if(!r.ok) throw new Error(data.error || ("HTTP "+r.status));
   return data;
 }
-async function refresh(){
-  const {scripts} = await api("/api/scripts");
-  const seeded = scripts.filter(i=>i.seed).length, yours = scripts.length-seeded;
-  $("count").textContent = scripts.length
-    ? scripts.length+" known scam script"+(scripts.length===1?"":"s")
-      +" remembered — "+seeded+" seeded templates, "+yours+" added by you."
-    : "Nothing yet. Restore the seeded scripts, or add one you've seen.";
-  $("list").innerHTML = scripts.map(i =>
-    `<div class="script"><div><div>${esc(i.text)}</div>
-     <div class="when">${receipt(i)}</div></div>
-     <button title="Forget this script" data-del="${i.id}">×</button></div>`).join("");
-  document.querySelectorAll("[data-del]").forEach(b =>
-    b.onclick = async () => { await api("/api/scripts/"+b.dataset.del,{method:"DELETE"}); refresh(); });
-  const ev = await api("/api/evidence");
-  const brain = ev.configured_mode === "pinecone"
-    ? "Pinecone (hosted embeddings + vector search via the Sprites gateway)"
-    : "LOCAL FALLBACK — no Pinecone connector configured, demo only";
-  $("evidence").innerHTML =
-    "Brain: <strong>"+esc(brain)+"</strong> · "+esc(ev.embedding)+
-    ' · <a href="/api/evidence">evidence</a>';
+async function busy(btn, fn){
+  if(btn) btn.disabled = true;
+  try{ return await fn(); }
+  finally{ if(btn) btn.disabled = false; }
+}
+function animateMeters(root){
+  (root||document).querySelectorAll(".bar i[data-pct]").forEach(bar=>{
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      bar.style.width = bar.dataset.pct + "%";
+    }));
+  });
+}
+function animatePrice(el, from, to){
+  if(!el) return;
+  const fmt = n => "₦" + Math.round(n).toLocaleString("en-NG");
+  if(from === to || matchMedia("(prefers-reduced-motion: reduce)").matches){
+    el.textContent = fmt(to); return;
+  }
+  const t0 = performance.now(), dur = 650;
+  (function tick(now){
+    const k = Math.min(1, (now-t0)/dur), ease = 1-Math.pow(1-k,3);
+    el.textContent = fmt(from + (to-from)*ease);
+    if(k < 1) requestAnimationFrame(tick);
+  })(t0);
+}
+function verdictHtml(r){
+  const best = r.matches && r.matches[0];
+  const heads = {
+    scam: "Stop. Don't click, don't reply, don't send money. This matches a known scam script — the evidence is on the Forensics page.",
+    suspicious: "Slow down. This resembles a known scam script. Verify through your bank app or a number you already trust, not anything in the message. The evidence is on the Forensics page.",
+    no_match: "NO MATCH FOUND — STILL VERIFY. No known scam script in memory matches this. That does not mean it is safe: new scripts appear every week. If it asks for money, a code or a click, verify it yourself first."
+  };
+  const mark = r.verdict === "no_match" ? "?" : "!";
+  let html = `<div class="verdict ${r.verdict}">
+    <span class="tri ${r.verdict}"><i>${mark}</i></span>
+    <span class="stamp ${r.verdict}">${esc(r.stamp)}</span>
+    <p>${heads[r.verdict]}</p>`;
+  if(r.channel)
+    html += `<p class="channel">Arrived via: ${esc(r.channel)}</p>`;
+  if(r.forensics && best){
+    html += `<div class="bar"><i data-pct="${best.percent}"></i></div>
+      <p><span class="pct">${best.percent}%</span> match<br>
+      <span class="match-note">${receipt(best)}<br>(${esc(r.embedding)})</span></p>`;
+  } else if(best){
+    html += `<p class="channel">Nearest known script is only
+      ${best.percent}% similar (${receipt(best)}) — below the warning
+      line, and still not proof of anything.</p>`;
+  }
+  html += `</div>`;
+  if(r.warning) html += `<div class="warn">${esc(r.warning)}</div>`;
+  return html;
 }
 function segmentsHtml(segments){
   return segments.map(seg => seg.kind === "kept"
@@ -1219,41 +2097,23 @@ function phraseList(title, items){
   return `<p><strong>${title}:</strong> ` +
     items.map(i => "“"+esc(i)+"”").join(" · ") + "</p>";
 }
-function showResult(r, text){
-  const best = r.matches && r.matches[0];
-  const heads = {
-    scam: "Stop. Don't click, don't reply, don't send money. This matches a known scam script — the evidence is below.",
-    suspicious: "Slow down. This resembles a known scam script. Verify through your bank app or a number you already trust, not anything in the message. The evidence is below.",
-    no_match: "NO MATCH FOUND — STILL VERIFY. No known scam script in memory matches this. That does not mean it is safe: new scripts appear every week. If it asks for money, a code or a click, verify it yourself first."
-  };
-  const mark = r.verdict === "no_match" ? "?" : "!";
-  // The verdict pop-up card: big triangle, bold headline, short explanation.
-  let html = `<div class="verdict ${r.verdict}">
-    <span class="tri ${r.verdict}"><i>${mark}</i></span>
-    <span class="stamp ${r.verdict}">${esc(r.stamp)}</span>
-    <p>${heads[r.verdict]}</p>`;
-  if(r.channel)
-    html += `<p class="channel">Arrived via: ${esc(r.channel)}</p>`;
-  const f = r.forensics;
-  if(f && best){
-    html += `<div class="bar"><i style="width:${best.percent}%"></i></div>
-      <p><span class="pct">${best.percent}%</span> match<br>
-      <span class="match-note">${receipt(best)}<br>(${esc(r.embedding)})</span></p>`;
-  } else if(best){
-    html += `<p class="channel">Nearest known script is only
-      ${best.percent}% similar (${receipt(best)}) — below the warning
-      line, and still not proof of anything.</p>`;
+function forensicsHtml(r){
+  const best = r.matches && r.matches[0], f = r.forensics;
+  if(!f || !best){
+    return `<div class="flat-row" style="--d:.05s">
+      <h3>What they will likely ask next</h3>
+      <div class="nextask">${esc(r.predicted_next_ask)}</div>
+      <p>No script in memory matched, so there is no original to diff
+         against. That does not mean the message is safe — still
+         verify it yourself.</p></div>`;
   }
-  html += `</div>`;
-  // Forensics as flat rows under the pop-up card.
-  if(f && best){
-    const d = f.diff;
-    html += `<div class="flat-row">
+  const d = f.diff;
+  return `<div class="flat-row" style="--d:.05s">
       <h3>1. The original script it matched</h3>
       <div class="original"><div>“${esc(f.original_script)}”</div>
         <div class="when">${receipt(best)}</div></div>
     </div>
-    <div class="flat-row">
+    <div class="flat-row" style="--d:.12s">
       <h3>2. What the scammer changed</h3>
       <p>${esc(d.summary)}</p>
       <div class="diffbox"><span class="lbl">YOUR MESSAGE — ADDED / CHANGED HIGHLIGHTED</span>
@@ -1268,31 +2128,224 @@ function showResult(r, text){
       ${d.changed.length ? `<p><strong>Changed phrases:</strong> ` +
         d.changed.map(c => "“"+esc(c.original)+"” → “"+esc(c.incoming)+"”").join(" · ") + "</p>" : ""}
     </div>
-    <div class="flat-row">
+    <div class="flat-row" style="--d:.19s">
       <h3>3. What they will likely ask next</h3>
       <div class="nextask">${esc(f.predicted_next_ask)}
         <div class="note">Prediction from this script family, not a certainty.</div></div>
     </div>`;
-  } else {
-    html += `<div class="flat-row">
-      <h3>1. What they will likely ask next</h3>
-      <div class="nextask">${esc(r.predicted_next_ask)}</div>
-    </div>`;
+}
+async function runCheck(text, channel){
+  const r = await api("/api/check",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({text, channel: channel||""})});
+  store("message", text); store("channel", channel||"");
+  store("result", r);
+  return r;
+}
+function charNote(input, note){
+  const update = () => {
+    const n = input.value.length;
+    note.textContent = n ? n + " / 1000 characters" : "";
+    note.classList.toggle("over", n > 1000);
+  };
+  input.addEventListener("input", update); update();
+  return () => input.value.trim().length > 1000;
+}
+async function footerBrain(){
+  try{
+    const ev = await api("/api/evidence");
+    const brain = ev.configured_mode === "pinecone"
+      ? "Pinecone (integrated embeddings + document search via the Sprites gateway)"
+      : "LOCAL FALLBACK — no Pinecone connector configured, demo only";
+    $("evidence").innerHTML =
+      "Brain: <strong>"+esc(brain)+"</strong> · "+esc(ev.embedding)+
+      ' · <a href="/evidence">evidence</a> · <a href="/api/evidence">raw JSON</a>';
+    const hm = $("haggleMode");
+    if(hm && ev.last_price) hm.textContent = ev.last_price.voice_label;
+    return ev;
+  }catch(e){
+    $("evidence").textContent = "Could not load evidence: " + e.message;
+    return null;
   }
-  html += `<div class="flat-row share">
-    <h3>${f ? "4" : "2"}. Forward this warning to family</h3>
-    <textarea class="forward" id="familyWarning" readonly>${esc(r.family_warning)}</textarea>
-    <div class="row"><button id="copyWarning">Copy family warning</button></div>
-    <p id="copyNote" style="color:var(--muted);font-size:13px"></p></div>`;
-  if(r.warning) html += `<div class="warn">${esc(r.warning)}</div>`;
+}
+"""
+
+CHECK_BODY = r"""
+  <h1>Na Scam?</h1>
+  <p class="pitch">Paste the suspicious message before you click,
+     reply or send. Na Scam? checks it against known scam scripts in
+     Pinecone and shows you the evidence.</p>
+  <p class="sub">Fake credit alerts, POS reversal tricks, job-fee scams,
+     crypto doubling, "it's me, send money" — the scripts repeat with
+     small word changes, so a reworded scam still gets caught.</p>
+  <div class="legend" style="--d:.05s" aria-label="The three possible verdicts">
+    <div class="row-item"><span class="tri scam"><i>!</i></span>
+      <div><strong>SCAM MATCH</strong><br>
+      <span>Stop. Don't click, don't reply, don't send money.</span></div></div>
+    <div class="row-item"><span class="tri suspicious"><i>!</i></span>
+      <div><strong>SUSPICIOUS</strong><br>
+      <span>It resembles a known script. Slow down and verify.</span></div></div>
+    <div class="row-item"><span class="tri no_match"><i>?</i></span>
+      <div><strong>NO MATCH FOUND</strong><br>
+      <span>No known script matched. Still verify it yourself.</span></div></div>
+  </div>
+  <p class="safety" style="--d:.1s"><strong>A verdict is a warning, not proof.</strong>
+     NO MATCH FOUND never means a message is safe — still verify it
+     yourself. This checker never declares a message safe. Never click
+     a link or call a number inside a suspicious message — check your
+     bank app, or call the number on your card, yourself.</p>
+
+  <label for="message">The message you received</label>
+  <div class="bubble">
+    <textarea id="message"
+      placeholder="e.g. Dear customer, your account will be blocked today. Verify your BVN now using this link…"></textarea>
+  </div>
+  <p class="count-note" id="messageCount"></p>
+  <label for="channel">Where did it arrive?
+    <span class="opt">(optional — WhatsApp, SMS, email…)</span></label>
+  <input type="text" id="channel" placeholder="e.g. WhatsApp">
+  <div class="row">
+    <button type="button" id="check">Check it — na scam?</button>
+  </div>
+  <div class="try">No message handy? Try one of these:
+    <div class="row">
+      <button type="button" class="small secondary" data-try="scam">a scam</button>
+      <button type="button" class="small secondary" data-try="suspicious">something suspicious</button>
+      <button type="button" class="small secondary" data-try="nomatch">no match — still verify</button>
+    </div>
+  </div>
+
+  <div id="result" aria-live="polite"></div>
+
+  <h2>Then what?</h2>
+  <div class="row">
+    <a class="btn secondary" href="/forensics">See the forensics</a>
+    <a class="btn secondary" href="/warning">Warn your family</a>
+  </div>
+  <div class="row">
+    <a class="btn secondary" href="/haggle">Haggle with the suspicious seller</a>
+    <a class="btn secondary" href="/evidence">Evidence &amp; memory</a>
+  </div>
+"""
+
+CHECK_JS = r"""
+const overLimit = charNote($("message"), $("messageCount"));
+const savedMsg = store("message"), savedChan = store("channel");
+if(savedMsg) $("message").value = savedMsg;
+if(savedChan) $("channel").value = savedChan;
+const savedResult = store("result");
+if(savedResult && savedMsg) showResult(savedResult, savedMsg, false);
+function showResult(r, text, scroll=true){
+  let html = verdictHtml(r);
+  html += `<div class="flat-row"><h3>What they will likely ask next</h3>
+    <div class="nextask">${esc(r.predicted_next_ask)}</div></div>`;
+  html += `<div class="row">
+      <a class="btn" href="/forensics">See the forensics</a>
+      <a class="btn secondary" href="/warning">Warn your family</a></div>`;
   if(r.verdict !== "no_match")
-    html += `<div class="row"><button id="saveAnyway" class="secondary">
-      Add this script to memory so it warns the next person</button></div>`;
+    html += `<div class="row"><button type="button" id="saveAnyway" class="secondary">
+      Add this script to memory so it warns the next person</button></div>
+      <p id="saveNote" class="match-note"></p>`;
   $("result").innerHTML = html;
-  $("result").scrollIntoView({behavior:"smooth", block:"start"});
+  animateMeters($("result"));
+  if(scroll) $("result").scrollIntoView({behavior:"smooth", block:"start"});
   const saveBtn = $("saveAnyway");
-  if(saveBtn) saveBtn.onclick = () => save(text);
-  $("copyWarning").onclick = async () => {
+  if(saveBtn) saveBtn.onclick = () => busy(saveBtn, async () => {
+    try{
+      const best = r.matches && r.matches[0];
+      const out = await api("/api/scripts",{method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({text, category: best ? best.category : ""})});
+      $("saveNote").textContent = "In memory now ("+out.mode+
+        " mode). The next reworded version gets stamped.";
+      saveBtn.disabled = true;
+    }catch(e){ $("saveNote").textContent = e.message; }
+  });
+}
+async function doCheck(){
+  const text = $("message").value.trim();
+  if(!text){ $("message").focus();
+    $("result").innerHTML = `<div class="warn">Paste the message first — then check it.</div>`;
+    return; }
+  if(overLimit()){
+    $("result").innerHTML = `<div class="warn">That message is over 1000 characters. Paste the suspicious part only, so nothing is silently cut off.</div>`;
+    return; }
+  await busy($("check"), async () => {
+    try{ showResult(await runCheck(text, $("channel").value.trim()), text); }
+    catch(e){ $("result").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+  });
+}
+$("check").onclick = doCheck;
+document.querySelectorAll("[data-try]").forEach(b =>
+  b.onclick = () => { $("message").value = TRIES[b.dataset.try];
+    $("message").dispatchEvent(new Event("input")); doCheck(); });
+footerBrain();
+"""
+
+FORENSICS_BODY = r"""
+  <h1>Forensics</h1>
+  <p class="pitch">The evidence behind the stamp: the original script,
+     what the scammer changed, and what they will likely ask next.</p>
+  <div id="content" aria-live="polite"></div>
+  <div class="row">
+    <a class="btn secondary" href="/">Check another message</a>
+    <a class="btn" href="/warning">Warn your family</a>
+  </div>
+"""
+
+FORENSICS_JS = r"""
+function render(r){
+  $("content").innerHTML = verdictHtml(r) + forensicsHtml(r);
+  animateMeters($("content"));
+}
+const r = store("result");
+if(r){ render(r); }
+else{
+  $("content").innerHTML = `<div class="empty">
+    <span class="tri no_match"><i>?</i></span>
+    <p><strong>Nothing checked yet.</strong><br>
+    Check a message first and the forensics will land here — or run
+    the demo scam to see the diff work.</p>
+    <div class="row"><button type="button" id="demo">Run the demo scam</button>
+    <a class="btn secondary" href="/">Check a message</a></div></div>`;
+  $("demo").onclick = () => busy($("demo"), async () => {
+    try{ render(await runCheck(TRIES.scam, "WhatsApp")); }
+    catch(e){ $("content").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+  });
+}
+footerBrain();
+"""
+
+WARNING_BODY = r"""
+  <h1>Warn your family</h1>
+  <p class="pitch">One message for the family WhatsApp group, ready to
+     copy. Links, account numbers and USSD codes are stripped out, so
+     the warning cannot spread the scam.</p>
+  <div id="content" aria-live="polite"></div>
+  <div class="flat-row">
+    <h3>Tell them this too</h3>
+    <p>· Never click a link or call a number inside a suspicious message.</p>
+    <p>· Open the bank app yourself, or call the number on the card.</p>
+    <p>· No bank, wallet or government office needs your OTP, PIN or BVN
+       sent over chat.</p>
+    <p>· If money must move urgently and secretly, that is the scam talking.</p>
+  </div>
+  <div class="row">
+    <a class="btn secondary" href="/">Check another message</a>
+    <a class="btn secondary" href="/forensics">Back to the forensics</a>
+  </div>
+"""
+
+WARNING_JS = r"""
+function render(r){
+  $("content").innerHTML = verdictHtml(r) + `<div class="flat-row share">
+    <h3>Forward this warning to family</h3>
+    <textarea class="forward" id="familyWarning" readonly>${esc(r.family_warning)}</textarea>
+    <div class="row"><button type="button" id="copyWarning">Copy family warning</button>
+    <button type="button" id="shareWarning" class="secondary">Share…</button></div>
+    <p id="copyNote" style="color:var(--muted);font-size:13px"></p></div>`;
+  animateMeters($("content"));
+  const copy = async () => {
     const box = $("familyWarning");
     try{
       await navigator.clipboard.writeText(box.value);
@@ -1302,108 +2355,553 @@ function showResult(r, text){
       $("copyNote").textContent = "Selected — press copy, then paste it into your family WhatsApp group.";
     }
   };
+  $("copyWarning").onclick = copy;
+  $("shareWarning").onclick = async () => {
+    const text = $("familyWarning").value;
+    if(navigator.share){
+      try{ await navigator.share({title:"Na Scam? warning", text}); }
+      catch(e){ if(e.name !== "AbortError") copy(); }
+    } else copy();
+  };
 }
-async function save(text){
-  text = (text ?? $("message").value).trim();
-  if(!text) return;
-  const category = $("category").value.trim();
-  const r = await api("/api/scripts",{method:"POST",
-    headers:{"Content-Type":"application/json"},body:JSON.stringify({text,category})});
-  $("result").innerHTML = `<div class="verdict saved">
-    <span class="tri saved"><i>✓</i></span>
-    <span class="stamp saved">In memory</span>
-    <p>“${esc(r.script.text)}” is remembered now${r.script.category?" as "+esc(r.script.category):""}
-    (${esc(r.mode)} mode). The next reworded version gets stamped.</p>
-    ${r.warning?`<div class="warn">${esc(r.warning)}</div>`:""}</div>`;
-  $("message").value = "";
-  refresh();
+const r = store("result");
+if(r){ render(r); }
+else{
+  $("content").innerHTML = `<div class="empty">
+    <span class="tri suspicious"><i>!</i></span>
+    <p><strong>No warning to forward yet.</strong><br>
+    Check a message first — scam, suspicious or no match, you get a
+    forwardable warning either way. Or run the demo scam.</p>
+    <div class="row"><button type="button" id="demo">Run the demo scam</button>
+    <a class="btn secondary" href="/">Check a message</a></div></div>`;
+  $("demo").onclick = () => busy($("demo"), async () => {
+    try{ render(await runCheck(TRIES.scam, "WhatsApp")); }
+    catch(e){ $("content").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+  });
 }
-$("check").onclick = async () => {
-  const text = $("message").value.trim();
-  if(!text){ $("message").focus(); return; }
-  $("check").disabled = true;
-  try{ showResult(await api("/api/check",{method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({text,channel:$("channel").value.trim()})}), text); }
-  catch(e){ $("result").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
-  $("check").disabled = false;
+footerBrain();
+"""
+
+HAGGLE_BODY = r"""
+  <h1>Haggle with the suspicious seller</h1>
+  <p class="pitch">Last Price market module. Mama Last Price plays a
+     <strong>simulated</strong> suspicious seller — a phone at
+     ₦180,000. Haggle, then test her: ask for escrow, pay on delivery
+     or inspection.</p>
+  <p class="sub">How fast the price drops, whether she refuses a safe
+     payment, and any pressure tactics are computed as signals and
+     combined with your message check to stamp the risk: SCAM MATCH,
+     SUSPICIOUS or NO MATCH FOUND - STILL VERIFY.</p>
+  <p class="count" id="haggleMode">Typed haggle (demo fallback) —
+     Deepgram voice when the Deepgram connector is live.</p>
+  <div id="combinedChip"></div>
+  <label for="haggleItem">What is the seller selling?</label>
+  <select id="haggleItem">
+    <option value="phone">Phone — seller asks ₦180,000</option>
+    <option value="laptop">Laptop — seller asks ₦350,000</option>
+  </select>
+  <div class="row">
+    <button type="button" id="haggleStart" class="secondary">Start haggling with the seller</button>
+  </div>
+  <div id="haggleBox" aria-live="polite"></div>
+  <label for="haggleText">Your haggle
+    <span class="opt">(typed demo fallback — try an offer like 100k, or ask for escrow)</span></label>
+  <div class="bubble">
+    <textarea id="haggleText"
+      placeholder="e.g. Mama abeg, I be regular customer, other seller dey sell am cheaper — give me for 100k. And can we use escrow?"></textarea>
+  </div>
+  <p class="count-note" id="haggleCount"></p>
+  <div class="row">
+    <button type="button" id="haggleSend">Haggle</button>
+    <button type="button" id="haggleDeal" class="secondary">Deal — show me the risk</button>
+  </div>
+  <div id="haggleResult" aria-live="polite"></div>
+  <div class="row">
+    <a class="btn secondary" href="/">Check the seller's message first</a>
+    <a class="btn secondary" href="/evidence">Evidence</a>
+  </div>
+"""
+
+HAGGLE_JS = r"""
+let haggleSession = store("haggle_session");
+const overLimit = charNote($("haggleText"), $("haggleCount"));
+function chip(){
+  const msg = store("message"), res = store("result");
+  if(msg && res){
+    $("combinedChip").innerHTML = `<div class="chip"><div>
+      Combining with your checked message (<strong>${esc(res.stamp)}</strong>):
+      “${esc(msg.slice(0,110))}${msg.length>110?"…":""}”</div>
+      <button type="button" id="clearCombined" aria-label="Stop combining">×</button></div>`;
+    $("clearCombined").onclick = () => {
+      store("message", null); store("result", null); chip(); };
+  } else {
+    $("combinedChip").innerHTML = `<div class="chip"><div>
+      No checked message yet — the stamp will be seller behaviour only.
+      <a href="/">Check the seller's message</a> to combine both.</div></div>`;
+  }
+}
+chip();
+function naira(n){ return "₦" + Number(n).toLocaleString("en-NG"); }
+function showHaggle(r){
+  haggleSession = r.session_id || haggleSession;
+  store("haggle_session", haggleSession);
+  const c = r.combined_risk || {};
+  const verdict = c.verdict || r.risk_verdict || "no_match";
+  const mark = verdict === "no_match" ? "?" : "!";
+  const signals = (r.signals || []).map((s,i) =>
+    `<div class="signal ${s.triggered ? "on" : "off"}" style="--d:${i*0.07}s">
+       <span class="dot">${s.triggered ? "!" : "–"}</span>
+       <div><strong>${esc(s.label)}</strong>${s.triggered ? " (+"+s.points+")" : ""}
+       <small>${esc(s.detail)}</small></div></div>`).join("");
+  $("haggleBox").innerHTML = `<div class="flat-row">
+    <h3>${esc(r.seller || "Mama Last Price (simulated suspicious seller)")}</h3>
+    <p>“${esc(r.reply)}”</p>
+    <p><span class="seller-price" id="sellerPrice">${naira(r.previous_price ?? r.price)}</span>
+       <span class="match-note">asking ${naira(r.start_price)} · round ${r.round} · ${esc(r.status)}</span></p>
+    <p class="match-note">${esc(r.voice_label || "")}</p></div>`;
+  animatePrice($("sellerPrice"), r.previous_price ?? r.price, r.price);
+  $("haggleResult").innerHTML = `<div class="verdict ${verdict}">
+      <span class="tri ${verdict}"><i>${mark}</i></span>
+      <span class="stamp ${verdict}">${esc(r.risk_stamp || c.stamp || "")}</span>
+      <p>Combined risk: seller behaviour signals (${c.haggle_signal_points ?? r.signal_points ?? 0} pts)
+         + message forensics (${c.forensics_points ?? 0} pts).
+         ${verdict === "no_match" ? "No match does not mean this seller is safe — still verify, and never transfer first to a seller who refuses escrow or inspection." : "Do not transfer first. Insist on escrow, pay on delivery, or meeting safely — or walk away."}</p>
+    </div>
+    <div class="flat-row"><h3>Seller behaviour signals</h3>${signals}</div>`;
+}
+async function haggleCall(path, payload){
+  payload.message_text = store("message") || "";
+  showHaggle(await api(path,{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)}));
+}
+function haggleError(e){
+  $("haggleResult").innerHTML = `<div class="warn">${esc(e.message)}</div>`;
+}
+async function ensureSession(){
+  if(!haggleSession)
+    await haggleCall("/api/haggle",{action:"start",item_id:$("haggleItem").value});
+}
+$("haggleItem").onchange = () => {
+  haggleSession = null; store("haggle_session", null);
+  $("haggleBox").innerHTML = ""; $("haggleResult").innerHTML = "";
 };
-$("save").onclick = () => save().catch(e =>
-  $("result").innerHTML = `<div class="warn">${esc(e.message)}</div>`);
-document.querySelectorAll("[data-try]").forEach(b =>
-  b.onclick = () => { $("message").value = TRIES[b.dataset.try]; $("check").click(); });
-$("seed").onclick = async () => {
-  await api("/api/seed",{method:"POST"}); refresh(); };
-$("clear").onclick = async () => {
-  if(confirm("Clear every scam script in memory?")) {
+$("haggleStart").onclick = () => busy($("haggleStart"), async () => {
+  try{ haggleSession = null;
+    await haggleCall("/api/haggle",{action:"start",item_id:$("haggleItem").value});
+  }catch(e){ haggleError(e); }
+});
+$("haggleSend").onclick = () => busy($("haggleSend"), async () => {
+  const text = $("haggleText").value.trim();
+  if(!text){ $("haggleText").focus(); return; }
+  if(overLimit()){ haggleError(new Error("That haggle is over 1000 characters — shorten it.")); return; }
+  try{
+    await ensureSession();
+    await haggleCall("/api/haggle",{session_id:haggleSession,text});
+    $("haggleText").value = "";
+    $("haggleText").dispatchEvent(new Event("input"));
+  }catch(e){
+    if(/unknown haggle session/.test(e.message)){
+      haggleSession = null; store("haggle_session", null);
+      haggleError(new Error("That haggle session expired — press Start haggling to test a fresh seller."));
+    } else haggleError(e);
+  }
+});
+$("haggleDeal").onclick = () => busy($("haggleDeal"), async () => {
+  try{
+    await ensureSession();
+    await haggleCall("/api/haggle/deal",{session_id:haggleSession});
+  }catch(e){ haggleError(e); }
+});
+footerBrain();
+"""
+
+EVIDENCE_BODY = r"""
+  <h1>Evidence</h1>
+  <p class="pitch">Which brain is actually running, what it last did,
+     and the scam scripts in memory. No pretending: if Pinecone is not
+     connected, this page says LOCAL FALLBACK.</p>
+  <div id="brain" aria-live="polite"></div>
+
+  <h2>Add a scam script you've seen</h2>
+  <p class="count">Got one that isn't in memory yet? Paste it, name the
+     category, and the next person who gets a reworded version gets
+     warned. Remove real account and phone numbers first.</p>
+  <label for="newScript">The scam script</label>
+  <div class="bubble">
+    <textarea id="newScript"
+      placeholder="e.g. Your parcel is held, pay the clearance fee by transfer today"></textarea>
+  </div>
+  <p class="count-note" id="newScriptCount"></p>
+  <label for="category">Scam category</label>
+  <input type="text" id="category" placeholder="e.g. Fake bank / transfer alert">
+  <div class="row">
+    <button type="button" id="save" class="secondary">Add this script to memory</button>
+  </div>
+  <div id="saveResult" aria-live="polite"></div>
+
+  <h2>Known scam scripts in memory</h2>
+  <p class="count" id="count"></p>
+  <div id="list"></div>
+  <div class="row">
+    <button type="button" class="small secondary" id="seed">Restore seeded scripts</button>
+    <button type="button" class="small secondary" id="clear">Clear memory</button>
+  </div>
+  <div id="memNote" aria-live="polite"></div>
+"""
+
+EVIDENCE_JS = r"""
+const overLimit = charNote($("newScript"), $("newScriptCount"));
+function kv(k, v){ return `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`; }
+async function refresh(){
+  const ev = await footerBrain();
+  if(ev){
+    const lp = ev.last_price || {}, cr = ev.combined_risk || {};
+    const last = ev.last_pinecone_call;
+    $("brain").innerHTML = `<div class="flat-row"><h3>The brain</h3>
+      ${kv("Configured mode", ev.configured_mode)}
+      ${kv("Last mode that ran", ev.last_effective_mode || "nothing yet")}
+      ${kv("Embedding", ev.embedding)}
+      ${kv("Vector store", ev.vector_store)}
+      ${kv("Thresholds", "SCAM ≥ "+ev.thresholds.scam+" · SUSPICIOUS ≥ "+ev.thresholds.suspicious)}
+      ${kv("Pinecone connection id set", ev.pinecone_connection_id_set ? "yes" : "no")}
+      ${kv("Pinecone index host set", ev.pinecone_index_host_set ? "yes" : "no")}
+      ${kv("Pinecone calls", ev.pinecone_calls_ok+" ok · "+ev.pinecone_calls_failed+" failed")}
+      ${kv("Last Pinecone call", last ? (last.operation+" · "+(last.ok?"ok":"failed")+
+        (last.http_status?" · HTTP "+last.http_status:"")+
+        (last.latency_ms!=null?" · "+last.latency_ms+"ms":"")+
+        (last.error?" · "+last.error:"")) : "never attempted")}
+      ${kv("Scripts remembered", String(ev.scripts_remembered ?? "—"))}
+      </div>
+      <div class="flat-row" style="--d:.07s"><h3>Last Price haggle module</h3>
+      ${kv("Seller", lp.seller || "—")}
+      ${kv("Voice mode", lp.voice_mode || "—")}
+      ${kv("Signals computed", (lp.signals_computed||[]).join(", "))}
+      ${kv("Combined risk stamp", cr.stamp || "—")}
+      ${kv("Combined basis", cr.basis || "—")}
+      ${kv("Secret bottom price", lp.secret_bottom_price || "—")}
+      </div>
+      <details><summary>Raw evidence JSON</summary>
+      <pre>${esc(JSON.stringify(ev, null, 2))}</pre></details>`;
+  }
+  const {scripts} = await api("/api/scripts");
+  const seeded = scripts.filter(i=>i.seed).length, yours = scripts.length-seeded;
+  $("count").textContent = scripts.length
+    ? scripts.length+" known scam script"+(scripts.length===1?"":"s")
+      +" remembered — "+seeded+" seeded templates, "+yours+" added by you."
+    : "Nothing yet. Restore the seeded scripts, or add one you've seen.";
+  $("list").innerHTML = scripts.map((i,idx) =>
+    `<div class="script" style="--d:${Math.min(idx,8)*0.04}s"><div><div>${esc(i.text)}</div>
+     <div class="when">${receipt(i)}</div></div>
+     <button type="button" title="Forget this script" aria-label="Forget this script"
+       data-del="${esc(i.id)}">×</button></div>`).join("");
+  document.querySelectorAll("[data-del]").forEach(b =>
+    b.onclick = () => busy(b, async () => {
+      if(!confirm("Forget this script? It will stop warning people.")) return;
+      try{
+        await api("/api/scripts/"+encodeURIComponent(b.dataset.del),{method:"DELETE"});
+        refresh();
+      }catch(e){ $("memNote").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+    }));
+}
+$("save").onclick = () => busy($("save"), async () => {
+  const text = $("newScript").value.trim();
+  if(!text){ $("newScript").focus(); return; }
+  if(overLimit()){
+    $("saveResult").innerHTML = `<div class="warn">That script is over 1000 characters — paste the key part only.</div>`;
+    return; }
+  try{
+    const r = await api("/api/scripts",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text, category:$("category").value.trim()})});
+    $("saveResult").innerHTML = `<div class="verdict saved">
+      <span class="tri saved"><i>✓</i></span>
+      <span class="stamp saved">In memory</span>
+      <p>“${esc(r.script.text)}” is remembered now${r.script.category?" as "+esc(r.script.category):""}
+      (${esc(r.mode)} mode). The next reworded version gets stamped.</p>
+      ${r.warning?`<div class="warn">${esc(r.warning)}</div>`:""}</div>`;
+    $("newScript").value = ""; $("category").value = "";
+    $("newScript").dispatchEvent(new Event("input"));
+    refresh();
+  }catch(e){ $("saveResult").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+});
+$("seed").onclick = () => busy($("seed"), async () => {
+  try{ await api("/api/seed",{method:"POST"}); refresh(); }
+  catch(e){ $("memNote").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+});
+$("clear").onclick = () => busy($("clear"), async () => {
+  if(!confirm("Clear every scam script in memory? Seeded templates can be restored after.")) return;
+  try{
     await api("/api/reset",{method:"POST",
       headers:{"Content-Type":"application/json"},body:JSON.stringify({seed:false})});
-    $("result").innerHTML=""; refresh(); } };
-refresh().catch(e => $("evidence").textContent = e.message);
+    store("result", null);
+    refresh();
+  }catch(e){ $("memNote").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+});
+refresh().catch(e =>
+  $("brain").innerHTML = `<div class="warn">${esc(e.message)}</div>`);
+"""
+
+NOT_FOUND_BODY = r"""
+  <div class="empty">
+    <span class="tri no_match"><i>?</i></span>
+    <h1 style="font-size:30px">404 — no match found</h1>
+    <p>That page is not in memory. Still verify the link you followed —
+       a wrong address is how fake bank pages start.</p>
+    <div class="row">
+      <a class="btn" href="/">Check a message</a>
+      <a class="btn secondary" href="/evidence">Evidence</a>
+    </div>
+  </div>
+"""
+
+PAGES = {
+    "check": {
+        "title": "Na Scam? — check a suspicious bank alert or WhatsApp message",
+        "description": "Paste a suspicious bank alert or WhatsApp message. "
+                       "Na Scam? matches it against known scam scripts in "
+                       "Pinecone and stamps it SCAM MATCH, SUSPICIOUS or "
+                       "NO MATCH FOUND — still verify. It never declares "
+                       "a message safe.",
+        "body": CHECK_BODY, "js": CHECK_JS,
+    },
+    "forensics": {
+        "title": "Forensics — Na Scam?",
+        "description": "The evidence behind the stamp: the original scam "
+                       "script matched, a diff of what the scammer changed, "
+                       "and what they will likely ask next.",
+        "body": FORENSICS_BODY, "js": FORENSICS_JS,
+    },
+    "haggle": {
+        "title": "Haggle with the suspicious seller — Na Scam?",
+        "description": "Last Price market module: haggle with a simulated "
+                       "suspicious seller and watch how fast the price "
+                       "drops, whether she refuses escrow, and the pressure "
+                       "tactics — combined into a risk stamp.",
+        "body": HAGGLE_BODY, "js": HAGGLE_JS,
+    },
+    "warning": {
+        "title": "Warn your family — Na Scam?",
+        "description": "A forwardable family warning for the WhatsApp "
+                       "group, with links, account numbers and USSD codes "
+                       "stripped out so the warning cannot spread the scam.",
+        "body": WARNING_BODY, "js": WARNING_JS,
+    },
+    "evidence": {
+        "title": "Evidence & memory — Na Scam?",
+        "description": "Which brain is actually running (Pinecone via the "
+                       "Sprites gateway, or the labelled local fallback), "
+                       "the last calls it made, and the scam scripts in "
+                       "memory.",
+        "body": EVIDENCE_BODY, "js": EVIDENCE_JS,
+    },
+    "not_found": {
+        "title": "404 — no match found · Na Scam?",
+        "description": "That page is not in memory. Check a suspicious "
+                       "message instead.",
+        "body": NOT_FOUND_BODY, "js": "footerBrain();",
+    },
+}
+
+ROUTES = {"/": "check", "/check": "check", "/forensics": "forensics",
+          "/haggle": "haggle", "/warning": "warning",
+          "/evidence": "evidence"}
+
+
+def _esc_attr(text):
+    return (text.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def render_page(key):
+    page = PAGES[key]
+    nav = "".join(
+        f'<a href="{path}"'
+        + (' class="active" aria-current="page"' if k == key else "")
+        + f">{label}</a>"
+        for path, label, k in NAV)
+    title = _esc_attr(page["title"])
+    desc = _esc_attr(page["description"])
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="description" content="{desc}">
+<meta name="theme-color" content="#1c2430">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" href="/logo.png">
+<link rel="apple-touch-icon" href="/logo.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Na Scam?">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{desc}">
+<meta property="og:image" content="/logo.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{title}">
+<meta name="twitter:description" content="{desc}">
+<meta name="twitter:image" content="/logo.png">
+<style>{PAGE_CSS}</style>
+</head>
+<body>
+<header>
+  <div class="navwrap">
+    <a class="brand" href="/">
+      <img src="/logo.png" alt="" width="34" height="34">
+      <span>Na Scam?<small>fake-alert forensics · never a safe verdict</small></span>
+    </a>
+    <nav aria-label="Na Scam? pages">{nav}</nav>
+  </div>
+</header>
+<main>
+{page["body"]}
+  <footer id="evidence">Checking which brain is running…</footer>
+</main>
+<script>
+{SHARED_JS}
+{page["js"]}
+// On a narrow phone the nav scrolls sideways: bring the active page
+// into view so its state is never hidden off-screen.
+(function(){{
+  const active = document.querySelector("nav a.active");
+  const nav = document.querySelector("nav");
+  if(active && nav)
+    nav.scrollLeft = Math.max(0, active.offsetLeft -
+                              (nav.clientWidth - active.clientWidth) / 2);
+}})();
 </script>
 </body>
 </html>
 """
-
-
 class Handler(BaseHTTPRequestHandler):
     server_version = "NaScam/1.0"
+    protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):  # keep Sprite logs readable
         print(f"{self.address_string()} {fmt % args}", flush=True)
 
-    def _json(self, obj, status=200):
-        body = json.dumps(obj).encode("utf-8")
+    def _send(self, body, content_type, status=200, head=False,
+              cache="no-cache"):
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.end_headers()
-        self.wfile.write(body)
+        if not head:
+            self.wfile.write(body)
+
+    def _json(self, obj, status=200, head=False):
+        self._send(json.dumps(obj).encode("utf-8"),
+                   "application/json", status, head=head)
+
+    def _html(self, key, status=200, head=False):
+        self._send(render_page(key).encode("utf-8"),
+                   "text/html; charset=utf-8", status, head=head)
+
+    def _redirect(self, location):
+        self.send_response(301)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _body_json(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("bad Content-Length")
+        if length < 0:
+            raise ValueError("bad Content-Length")
         if length > MAX_BODY:
             raise ValueError("body too large")
         raw = self.rfile.read(length) if length else b"{}"
-        return json.loads(raw.decode("utf-8") or "{}")
+        try:
+            data = json.loads(raw.decode("utf-8") or "{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise ValueError("body must be valid JSON")
+        if not isinstance(data, dict):
+            raise ValueError("body must be a JSON object")
+        return data
 
     @staticmethod
-    def _clean_field(data, name):
-        value = str(data.get(name, "") or "").strip()
-        if len(value) > 80:
-            raise ValueError(f"{name} must be 80 characters or fewer")
+    def _field(data, name, limit=80):
+        """A string field, or a clean 400. Numbers, lists and objects
+        are not silently stringified into the store."""
+        value = data.get(name, "")
+        if value is None:
+            value = ""
+        if not isinstance(value, str):
+            raise ValueError(f"{name} must be text")
+        value = value.strip()
+        if len(value) > limit:
+            raise ValueError(f"{name} must be {limit} characters or fewer")
         return value
 
-    @staticmethod
-    def _clean_text(data):
-        text = str(data.get("text", "")).strip()
+    @classmethod
+    def _clean_field(cls, data, name):
+        return cls._field(data, name, limit=80)
+
+    @classmethod
+    def _clean_text(cls, data):
+        text = cls._field(data, "text", limit=MAX_TEXT)
         if not text:
             raise ValueError("text is required")
-        if len(text) > MAX_TEXT:
-            raise ValueError(f"text must be {MAX_TEXT} characters or fewer")
         return text
 
-    def do_GET(self):
+    @classmethod
+    def _message_text(cls, data):
+        return cls._field(data, "message_text", limit=MAX_TEXT)
+
+    def do_GET(self, head=False):
         path = urlparse(self.path).path
-        if path == "/":
-            body = INDEX_HTML.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+        # One canonical spelling per page: /forensics/ -> /forensics.
+        if len(path) > 1 and path.endswith("/"):
+            return self._redirect(path.rstrip("/") or "/")
+        if path in ROUTES:
+            self._html(ROUTES[path], head=head)
+        elif path in ("/favicon.svg",):
+            self._send(LOGO_SVG.encode("utf-8"), "image/svg+xml",
+                       head=head, cache="public, max-age=86400")
+        elif path in ("/logo.png", "/favicon.ico",
+                      "/apple-touch-icon.png"):
+            self._send(base64.b64decode(LOGO_PNG_B64), "image/png",
+                       head=head, cache="public, max-age=86400")
+        elif path == "/robots.txt":
+            self._send(b"User-agent: *\nAllow: /\nDisallow: /api/\n",
+                       "text/plain; charset=utf-8", head=head,
+                       cache="public, max-age=86400")
         elif path == "/api/health":
             self._json({"ok": True, "app": "na-scam",
-                        "mode": "pinecone" if pinecone_configured() else "local-demo-seed",
-                        "scripts": len(list_scripts())})
+                        "mode": "pinecone" if pinecone_configured()
+                        else "local-demo-seed",
+                        "scripts": len(list_scripts()),
+                        "pages": [p for p, _l, _k in NAV],
+                        "last_price_voice_mode": haggle_voice_mode()},
+                       head=head)
+        elif path == "/api/haggle/risk":
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                self._json(haggle_risk(
+                    session_id=(query.get("session_id") or [None])[0]),
+                    head=head)
+            except ValueError as e:
+                self._json({"error": str(e)}, 400, head=head)
         elif path == "/api/scripts":
-            self._json({"scripts": [public_script(i) for i in list_scripts()]})
+            self._json({"scripts": [public_script(i)
+                                    for i in list_scripts()]}, head=head)
         elif path == "/api/evidence":
             ev = evidence()
             ev["scripts_remembered"] = len(list_scripts())
-            self._json(ev)
+            self._json(ev, head=head)
+        elif path.startswith("/api/"):
+            self._json({"error": "not found"}, 404, head=head)
         else:
-            self._json({"error": "not found"}, 404)
+            self._html("not_found", status=404, head=head)
+
+    def do_HEAD(self):
+        self.do_GET(head=True)
 
     def do_POST(self):
         path = urlparse(self.path).path
@@ -1420,30 +2918,80 @@ class Handler(BaseHTTPRequestHandler):
                     category=self._clean_field(data, "category"))
                 self._json({"script": script, "mode": mode,
                             "warning": warning}, 201)
+            elif path == "/api/haggle":
+                data = self._body_json()
+                message_text = self._message_text(data)
+                action = self._field(data, "action", limit=20)
+                session_id = self._field(data, "session_id", limit=64)
+                item_id = self._field(data, "item_id", limit=20) or "phone"
+                text = self._field(data, "text", limit=MAX_TEXT)
+                if action == "start" or not session_id:
+                    if text and not session_id and action != "start":
+                        # One-shot: start, then haggle the same text.
+                        started = start_haggle(
+                            item_id, message_text=message_text)
+                        self._json(haggle_round(
+                            started["session_id"], text))
+                    else:
+                        self._json(start_haggle(
+                            item_id, message_text=message_text))
+                else:
+                    self._json(haggle_round(
+                        session_id, text, message_text=message_text))
+            elif path == "/api/haggle/deal":
+                data = self._body_json()
+                self._json(haggle_deal(
+                    self._field(data, "session_id", limit=64),
+                    message_text=self._message_text(data)))
+            elif path == "/api/haggle/risk":
+                data = self._body_json()
+                self._json(haggle_risk(
+                    session_id=self._field(data, "session_id",
+                                           limit=64) or None,
+                    message_text=self._message_text(data)))
             elif path == "/api/seed":
+                self._body_json()
                 added = seed_demo()
                 self._json({"added": added, "scripts":
                             [public_script(i) for i in list_scripts()]})
             elif path == "/api/reset":
                 data = self._body_json()
-                added = reset_store(seed=bool(data.get("seed")))
+                seed = data.get("seed", False)
+                if not isinstance(seed, bool):
+                    raise ValueError("seed must be true or false")
+                added = reset_store(seed=seed)
                 self._json({"added": added, "scripts":
                             [public_script(i) for i in list_scripts()]})
-            else:
+            elif path.startswith("/api/"):
                 self._json({"error": "not found"}, 404)
-        except (ValueError, json.JSONDecodeError) as e:
+            else:
+                self._html("not_found", status=404)
+        except ValueError as e:
             self._json({"error": str(e)}, 400)
 
     def do_DELETE(self):
         path = urlparse(self.path).path
         if path.startswith("/api/scripts/"):
-            script_id = path.rsplit("/", 1)[-1]
+            script_id = unquote(path.rsplit("/", 1)[-1])
             if delete_script(script_id):
                 self._json({"deleted": script_id})
             else:
                 self._json({"error": "no such script"}, 404)
-        else:
+        elif path.startswith("/api/"):
             self._json({"error": "not found"}, 404)
+        else:
+            self._html("not_found", status=404)
+
+    def _method_not_allowed(self):
+        path = urlparse(self.path).path
+        if path.startswith("/api/"):
+            self._json({"error": "method not allowed"}, 405)
+        else:
+            self._html("not_found", status=405)
+
+    do_PUT = _method_not_allowed
+    do_PATCH = _method_not_allowed
+    do_OPTIONS = _method_not_allowed
 
 
 def main():
