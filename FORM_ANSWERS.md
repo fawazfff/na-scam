@@ -1,25 +1,27 @@
-# Hack-mas form answers — Na Scam? (draft, not submitted)
+# Hack-mas form answers — Is It a Scam? (draft, not submitted)
 
 Fill the form from this file, replace placeholders, and stop before
 the final submit click for Fawaz's review.
 
 - **Name:** Fawaz Ibrahim
 - **Email:** fawazsibrahim@gmail.com
-- **Agent / project name:** Na Scam?
-- **Repo link:** [REPO_LINK — create the repo as `na-scam`; this folder
-  is still named `deja-vu` locally, rename it to `na-scam` for the repo]
+- **Agent / project name:** Is It a Scam?
+- **Repo link:** [REPO_LINK — create the repo as `is-it-a-scam`; this
+  folder is still named `deja-vu` locally, rename it for the repo]
 - **Live demo link:** [DEMO_LINK — Sprite URL once deployed]
 - **X post link:** [X_POST_LINK — after posting X_POST.md with the demo video]
 
 ## What it does
 
-Na Scam? is fake-alert forensics for the scam messages Nigerians get
-every week: fake bank/transfer alerts, BVN phishing, POS reversal
-tricks, job-fee scams, crypto doubling, "it's me, send money" family
-impersonation. The scripts repeat with small word changes, so keyword
-blocklists miss them.
+Is It a Scam? is fake-alert forensics for the scam messages people
+everywhere get every week: fake bank/payment alerts, bank
+impersonation and account-verification phishing, card-frozen
+messages, delivery-fee texts, marketplace seller scams, job-fee
+scams, crypto doubling, "it's me, send money" family impersonation.
+The scripts repeat with small word changes, so keyword blocklists
+miss them.
 
-Paste a suspicious bank alert or WhatsApp message and it:
+Paste a suspicious bank alert or text message and it:
 
 1. Matches it semantically against known scam scripts stored in
    Pinecone and stamps it SCAM MATCH, SUSPICIOUS, or NO MATCH FOUND.
@@ -30,16 +32,16 @@ Paste a suspicious bank alert or WhatsApp message and it:
    added, removed, or reworded are highlighted, with the phrases kept
    word for word left plain.
 4. Predicts what they will likely ask next for that script family
-   (the OTP trap, the "refund the excess" trap, and so on), labelled
-   as a prediction.
+   (the verification-code trap, the "refund the excess" trap, and so
+   on), labelled as a prediction.
 5. Writes a forwardable family warning with a copy button, so it can
-   go straight into the family WhatsApp group. Links and long numbers
+   go straight into the family group chat. Links and long numbers
    are stripped from the forwarded text so it cannot spread the scam.
 
 6. Integrated Last Price market module — "Haggle with the suspicious
-   seller": Mama Last Price plays a simulated suspicious seller (a
-   phone at ₦180,000, labelled as simulated). You haggle by typed
-   text (labelled demo fallback; Deepgram voice when that connector
+   seller": a simulated marketplace seller asks $450 for a phone
+   (labelled as simulated). You haggle by typed text
+   (labelled demo fallback; Deepgram voice when that connector
    is live), and the seller's price behaviour — drops too fast,
    refuses escrow / pay-on-delivery / inspection, pressure tactics —
    is computed as signals and combined with the message forensics to
@@ -77,16 +79,18 @@ not claimed live.
 
 ## Honest status / caveats for the form if asked
 
-- The live diff demo works locally today (local fallback mode, 39
+- The live diff demo works locally today (local fallback mode, 45
   tests passing): match, diff highlights, next ask, copyable warning,
   NO MATCH FOUND — STILL VERIFY, plus the Last Price haggle (fast
   drop, escrow refusal, pressure, combined stamp, guarded secret
   bottom price never sent to the client).
 - The haggle seller is simulated and labelled as such; typed haggle
   is the demo fallback and Deepgram voice is not yet verified live.
-- Live Pinecone gateway calls are not yet verified against the real
-  connector; `/api/evidence` is the check (see README, "Verify before
-  demoing"). Do not claim live Pinecone evidence until
-  `last_pinecone_call.ok` is `true` there.
+- The Pinecone `scam-scripts` namespace holds the 11 seeded
+  templates live. After deploying changed seed copy, reseed once
+  with `POST /api/seed` (pinned ids update the same documents in
+  place; see README, "Reseeding Pinecone after a copy change"), then
+  verify `/api/evidence` shows `last_pinecone_call.ok: true` before
+  claiming the new copy is live in Pinecone.
 - Seeded scripts are labelled templates of widely circulating scripts,
   with no real account numbers, phone numbers or links.

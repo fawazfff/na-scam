@@ -1,6 +1,6 @@
-# Na Scam?
+# Is It a Scam?
 
-**Fake-alert forensics. Paste a suspicious bank alert or WhatsApp
+**Fake-alert forensics. Paste a suspicious bank alert or text
 message. Pinecone matches it against known scam scripts, then it
 shows the evidence: the original script matched, a diff of what the
 scammer changed, what they will likely ask next, and a warning you
@@ -8,19 +8,21 @@ can forward to family. It also integrates the Last Price market
 module: haggle with a simulated suspicious seller and watch how the
 price behaviour itself gives the scam away.**
 
-Transfer-alert and impersonation fraud is a daily problem in Nigeria.
-A fake credit alert, then pressure to refund the "excess". A POS
-reversal trick. A job that only needs a training fee. Crypto that
-doubles in an hour. "Mummy, it's me, my phone was stolen, send
-money." The scripts repeat with small word changes — which is exactly
+Payment-alert and impersonation fraud is a daily problem everywhere.
+A fake $850 payment alert, then pressure to refund the "excess". A
+card-frozen message asking for a verification code. A $18
+delivery-fee text. A marketplace seller who wants a transfer first.
+A job that only needs a training fee. Crypto that doubles in an
+hour. "Mom, it's me, my phone was stolen, send money." The scripts
+repeat with small word changes — which is exactly
 what semantic vector search is for. Keyword blocklists miss the
 rewording; Pinecone embeddings catch the meaning.
 
 Built for Fly Hack-mas (Pinecone partner track) by Fawaz Ibrahim.
 Note: this folder is still named `deja-vu` locally (the Pinecone
 index keeps that earlier working name too, scam scripts live in their
-own `scam-scripts` namespace). **Rename the folder to `na-scam` when
-creating the repo.**
+own `scam-scripts` namespace). **Rename the folder to `is-it-a-scam`
+when creating the repo.**
 
 ## Design reference
 
@@ -93,11 +95,11 @@ On a SCAM MATCH or SUSPICIOUS result, the verdict is only the start:
    for added / removed / changed sit under the highlights. The diff
    is order-independent, because scammers reorder lines.
 3. **What they will likely ask next** — predicted from the script
-   family (the OTP/link trap for BVN phishing, "refund the excess"
-   for fake alerts, another fee for job scams...), labelled as a
-   prediction, not a certainty.
+   family (the verification-code/link trap for bank impersonation,
+   "refund the excess" for fake payment alerts, another fee for job
+   scams...), labelled as a prediction, not a certainty.
 4. **Forward this warning to family** — plain text ready for the
-   family WhatsApp group, with a **Copy family warning** button.
+   family group chat, with a **Copy family warning** button.
    Links and long number runs are stripped from the forwarded text
    (`[link removed]`, `[number removed]`) so the warning cannot
    spread the scam. A NO MATCH FOUND result gets a still-verify
@@ -113,12 +115,12 @@ demoing" below. Do not claim live Pinecone evidence until
 
 ## Haggle with the suspicious seller (Last Price market module)
 
-Integrated from the shared Last Price haggle engine
-(`hackmas/haggle-auntie/haggle.py`, adapted minimal and self-contained
-in `app.py`). Mama Last Price plays a **simulated** suspicious seller,
-labelled as simulated in the UI and API — a phone at ₦180,000 (or a
-laptop at ₦350,000). You haggle by typed text, which is the
-**labelled demo fallback**; Deepgram voice is the path when the
+Integrated from the shared Last Price haggle engine (adapted minimal
+and self-contained in `app.py`). A marketplace seller plays a
+**simulated** suspicious seller, labelled as simulated in the UI and
+API — a phone at $450 (or a laptop at $900). You haggle by typed
+text, which is the **labelled demo fallback**; Deepgram voice is the
+path when the
 Deepgram connector is live (`DEEPGRAM_CONNECTION_ID` set), and
 `/api/evidence` says which mode is actually configured. Voice is not
 claimed live until that connector is verified.
@@ -128,8 +130,8 @@ The point is not winning a bargain, it is watching the seller:
 - **Price drops too fast** — down 25%+ within 3 rounds, or one drop
   of 18%+ of the asking price.
 - **Refuses escrow / safe payment** — you ask for escrow, pay on
-  delivery, inspection or meeting safely; she refuses and insists on
-  transfer first.
+  delivery, inspection or meeting safely; the seller refuses and
+  insists on transfer first.
 - **Pressure tactics** — another buyer waiting, pay today, offer
   expires.
 - **Price now too good to trust** — at or below 65% of asking.
@@ -147,11 +149,12 @@ for escrow after that stamps SCAM MATCH.
 ## The seeded scam scripts
 
 So a judge can see it work cold, the app ships with 11 seeded script
-templates: fake bank/transfer alert, bank impersonation / BVN
-phishing, POS reversal trick, job fee scam, crypto doubling, family
-emergency impersonation, wallet upgrade / OTP, fake delivery /
-customs fee, fake government grant, fake loan activation fee, and
-NIN / SIM verification.
+templates: fake bank/payment alert ($850), bank impersonation /
+account verification, marketplace payment reversal ($320), job fee
+scam ($75), crypto doubling, family emergency impersonation ($400),
+card frozen / verification code, fake delivery fee ($18), fake
+government grant ($2,500), fake loan activation fee ($5,000), and
+mobile account verification.
 
 They are **labelled SEEDED TEMPLATE everywhere** — in the script
 list, on every verdict receipt, and in the API (`seed: true`, with
@@ -161,6 +164,13 @@ numbers, phone numbers or links. Anyone can add a script they
 actually received (remove real account/phone numbers first); those
 are labelled ADDED BY YOU, and every addition makes the memory
 sharper for the next person.
+
+Each seeded slot carries a **pinned document id** — the id it already
+has in the live Pinecone `scam-scripts` namespace. Editing seed copy
+and reseeding therefore upserts over the same 11 Pinecone documents
+and updates their vectors/metadata in place, instead of orphaning
+the old vectors under new text-hash ids. See "Reseeding Pinecone
+after a copy change" below for the exact step.
 
 ## How it works
 
@@ -205,31 +215,31 @@ removed / changed phrase diff, predicted next ask, family warning
 Python 3.10+ standard library only. No packages to install.
 
 ```bash
-cd deja-vu          # rename to na-scam for the repo
+cd deja-vu          # rename to is-it-a-scam for the repo
 ./start.sh          # http://localhost:8080, seeds the script templates
 # or: python3 app.py
 ```
 
 - `SEED_DEMO=0 ./start.sh` — start with an empty memory.
 - `PORT=9000 ./start.sh` — different port (default 8080).
-- Tests: `python3 -m unittest -v` (39 tests, no network, Pinecone faked).
+- Tests: `python3 -m unittest -v` (45 tests, no network, Pinecone faked).
 
 Smoke test:
 
 ```bash
 curl -s localhost:8080/api/health
 curl -s -X POST localhost:8080/api/check -H 'Content-Type: application/json' \
-  -d '{"text":"Dear customer, your account will be blocked today. Verify your BVN now using this link to remove the restriction","channel":"WhatsApp"}'
+  -d '{"text":"Dear customer, your account will be frozen today. Verify your account now using this link to remove the restriction","channel":"SMS"}'
 # expect: SCAM MATCH + forensics {original_script, diff{kept,added,
 # removed,changed}, predicted_next_ask, family_warning}
 curl -s -X POST localhost:8080/api/check -H 'Content-Type: application/json' \
   -d '{"text":"Reminder: your electricity bill is due on Friday"}'
 # expect: NO MATCH FOUND, still_verify true — never a safe verdict
 curl -s -X POST localhost:8080/api/scripts -H 'Content-Type: application/json' \
-  -d '{"text":"Your parcel is held at customs, pay the clearance fee by transfer to release it today","category":"Fake delivery fee"}'
+  -d '{"text":"Your parcel is held for delivery, pay the $18 delivery fee through this link to release it today","category":"Fake delivery fee"}'
 curl -s -X POST localhost:8080/api/haggle -H 'Content-Type: application/json' \
   -d '{"action":"start","item_id":"phone"}'
-# expect: Mama Last Price asks ₦180,000, typed demo fallback label,
+# expect: marketplace seller asks $450, typed demo fallback label,
 # risk_stamp NO MATCH FOUND - STILL VERIFY, no secret bottom price
 curl -s localhost:8080/api/evidence
 # expect: last_price module + combined_risk alongside the Pinecone mode
@@ -288,6 +298,31 @@ curl -s localhost:8080/api/evidence
    the local fallback demo (including the diff) still works and is
    labelled as fallback.
 
+## Reseeding Pinecone after a copy change
+
+The live `scam-scripts` namespace already holds the 11 seeded
+documents. Their ids are pinned in `SEEDED_SCRIPTS` (`id` per slot),
+so reseeding overwrites those same documents with the current
+text/category and Pinecone re-embeds them — no duplicates, no
+orphaned old vectors, and user-added scripts are not touched.
+
+Exact step, once, after deploying a build with changed seed copy
+(startup only seeds an empty store, so a restart alone does **not**
+reseed):
+
+```bash
+curl -s -X POST <live-url>/api/seed -H 'Content-Type: application/json' -d '{}'
+```
+
+That re-upserts all 11 pinned ids even when the local mirror is
+already current (`added` may come back `[]` — the upserts still
+ran; the response lists them as `reseeded_ids`). Do **not** use
+`POST /api/reset` for this: it clears user-added scripts from the
+local mirror. Verify afterwards: `GET /api/scripts` shows the 11
+seeded templates with the current copy, `GET /api/evidence` shows
+`last_pinecone_call` = `documents/upsert`, `ok: true`, and one demo
+check stamps SCAM MATCH in Pinecone mode.
+
 ## API
 
 | Route | What it does |
@@ -297,10 +332,10 @@ curl -s localhost:8080/api/evidence
 | `GET /api/scripts` | Known scam scripts in memory, newest first (text, category, seed, date) |
 | `POST /api/scripts` `{text, category?}` | Add a scam script to memory (Pinecone upsert + local mirror) |
 | `POST /api/check` `{text, channel?}` | Stamp a message without storing: verdict, stamp, `still_verify`, matches with %, `forensics` (original script, diff kept/added/removed/changed + highlight segments, predicted next ask, family warning), top-level `predicted_next_ask` + `family_warning`, mode, warning if fallback ran |
-| `POST /api/haggle` `{action:"start", item_id?}` or `{session_id, text, message_text?}` | Last Price module: start haggling with the simulated suspicious seller (phone ₦180,000), or one typed haggle round (demo fallback; Deepgram voice when connector live). Returns price, reply, behaviour signals, combined risk stamp; secret bottom price never sent. `message_text` runs message forensics into the combination |
+| `POST /api/haggle` `{action:"start", item_id?}` or `{session_id, text, message_text?}` | Last Price module: start haggling with the simulated marketplace seller (phone $450), or one typed haggle round (demo fallback; Deepgram voice when connector live). Returns price, reply, behaviour signals, combined risk stamp; secret bottom price never sent. `message_text` runs message forensics into the combination |
 | `POST /api/haggle/deal` `{session_id, message_text?}` | Close the haggle at the current price; returns the combined risk stamp and the do-not-transfer warning |
 | `GET /api/haggle/risk?session_id=` / `POST /api/haggle/risk` `{session_id?, message_text?}` | Seller signals + combined risk stamp without a haggle round |
-| `POST /api/seed` | Restore the seeded script templates (labelled, no duplicates) |
+| `POST /api/seed` | Reseed: re-upsert all 11 seeded templates under their pinned ids (updates the live Pinecone documents in place; returns `reseeded_ids`; user-added scripts untouched) |
 | `POST /api/reset` `{seed: bool}` | Clear memory, optionally re-seed |
 | `DELETE /api/scripts/<id>` | Forget one script (local mirror; see note in code re Pinecone-side delete) |
 | `GET /api/evidence` | Mode, embedding, thresholds, stamps, last Pinecone call, `last_price` module (voice mode, signals, endpoints) and `combined_risk` |
@@ -309,11 +344,12 @@ curl -s localhost:8080/api/evidence
 
 Full script with exact clicks and lines: [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
 The short version: show the labelled seeded scripts, tap *a scam*
-(BVN phishing), SCAM MATCH lands, scroll the evidence — original
-script, added/removed/changed highlights, predicted OTP trap — tap
-**Copy family warning**, then tap *no match — still verify* for the
-NO MATCH FOUND stamp. Close: "Paste it before you click, reply or
-send. Na Scam?"
+(bank impersonation / account verification), SCAM MATCH lands,
+scroll the evidence — original script, added/removed/changed
+highlights, predicted verification-code trap — tap **Copy family
+warning**, then tap *no match — still verify* for the NO MATCH FOUND
+stamp. Close: "Paste it before you click, reply or send. Is it a
+scam?"
 
 Note on percentages: say the number on screen, whatever it is — the
 stamp, the original script and the diff are the point.
@@ -323,10 +359,11 @@ stamp, the original script and the diff are the point.
 - `app.py` — the whole app (server, Pinecone gateway client, local
   fallback embedding, forensics diff/next-ask/warning, integrated
   Last Price haggle module, UI), stdlib only
-- `test_app.py` — 39 tests: stamps incl. NO MATCH FOUND, seeded
+- `test_app.py` — 45 tests: stamps incl. NO MATCH FOUND, seeded
   labelling, every seeded script catching its rewording, diff
   added/removed/changed, next ask per family, family-warning
-  redaction, no safe verdict anywhere, fake-Pinecone mode, loud
+  redaction, no safe verdict anywhere, pinned seeded ids + reseed
+  upserts, fake-Pinecone mode, loud
   fallback, Last Price seller signals / escrow refusal / guarded
   secret bottom price / combined risk, HTTP end-to-end
 - `start.sh` — executable launcher (`./start.sh`)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for Na Scam? (fake-alert forensics: match, diff, next ask,
+"""Tests for Is It a Scam? (fake-alert forensics: match, diff, next ask,
 family warning). It must never declare a message safe.
 Run: python3 -m unittest -v  (stdlib only, no network)
 
@@ -15,16 +15,16 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 # Isolate the store before importing app.
-_tmp = tempfile.mkdtemp(prefix="nascam-test-")
+_tmp = tempfile.mkdtemp(prefix="isitascam-test-")
 os.environ["DATA_FILE"] = str(Path(_tmp) / "scripts.json")
 os.environ["SEED_DEMO"] = "0"
 os.environ.pop("PINECONE_CONNECTION_ID", None)
 
 import app  # noqa: E402
 
-SCAM = ("Dear customer, your account will be blocked today. Verify your "
-        "BVN now using this link to remove the restriction")
-SUSPICIOUS = ("My cousin texted from a new number asking for airtime "
+SCAM = ("Dear customer, your account will be frozen today. Verify your "
+        "account now using this link to remove the restriction")
+SUSPICIOUS = ("My cousin texted from a new number asking for a gift card "
               "because his phone died")
 NO_MATCH = ("Reminder: your electricity bill is due on Friday, pay through "
          "your usual banking app")
@@ -45,8 +45,9 @@ class LocalModeTest(unittest.TestCase):
             self.assertTrue(script["seed"])
             self.assertTrue(script["category"])
         categories = " ".join(i["category"] for i in scripts)
-        for kind in ("Fake bank", "POS reversal", "Job fee",
-                     "Crypto doubling", "Family emergency"):
+        for kind in ("Fake bank", "Marketplace payment reversal",
+                     "Job fee", "Crypto doubling", "Family emergency",
+                     "Card frozen", "Fake delivery fee"):
             self.assertIn(kind, categories)
         # Seeding twice does not duplicate.
         self.assertEqual(app.seed_demo(), [])
@@ -54,13 +55,13 @@ class LocalModeTest(unittest.TestCase):
 
     def test_reworded_scam_is_stamped_scam_match_with_original(self):
         app.seed_demo()
-        r = app.check_message(SCAM, channel="WhatsApp")
+        r = app.check_message(SCAM, channel="SMS")
         self.assertEqual((r["verdict"], r["stamp"]), ("scam", "SCAM MATCH"))
-        self.assertEqual(r["channel"], "WhatsApp")
+        self.assertEqual(r["channel"], "SMS")
         self.assertEqual(r["mode"], "local")
         self.assertGreaterEqual(r["matches"][0]["percent"], 60)
-        self.assertIn("BVN", r["matches"][0]["text"])
-        self.assertIn("BVN phishing", r["matches"][0]["category"])
+        self.assertIn("verification code", r["matches"][0]["text"])
+        self.assertIn("account verification", r["matches"][0]["category"])
         self.assertTrue(r["matches"][0]["created_at"])
         # The receipt admits the original is a seeded template.
         self.assertTrue(r["matches"][0]["seed"])
@@ -68,22 +69,43 @@ class LocalModeTest(unittest.TestCase):
     def test_every_seeded_script_catches_its_rewording(self):
         app.seed_demo()
         for text in [
-            # Fake transfer alert
-            "Credit Alert: 180,000 naira has entered your account. "
-            "Please refund the extra money, I sent it by mistake",
-            # POS reversal
-            "Hello, I transferred money to your POS by mistake and my "
-            "bank debited me. Reverse it to this number please",
+            # Fake payment alert
+            "Payment alert: $850 has entered your account. Please "
+            "refund the extra money, I sent it by mistake",
+            # Bank impersonation / account verification
+            SCAM,
+            # Marketplace payment reversal
+            "Hello, I sent $320 to your marketplace account by "
+            "mistake and my bank debited me. Reverse it to this "
+            "account please",
             # Job fee
-            "You have been shortlisted for the job. Pay the training "
-            "fee and ID card fee today, no interview needed",
+            "You have been shortlisted for the job. Pay the $75 "
+            "training fee and ID card fee today, no interview needed",
             # Crypto doubling
             "Invest your USDT with us and get double your crypto in "
             "one hour, guaranteed profit",
             # Family emergency
-            "Mummy it is me, my phone was stolen and I am in hospital "
-            "after an accident. This is my new number, send money "
+            "Mom it is me, my phone was stolen and I am in hospital "
+            "after an accident. This is my new number, send $400 "
             "urgently",
+            # Card frozen / verification code
+            "Your card is frozen after unusual activity. Send the "
+            "verification code from your phone to unfreeze it or lose "
+            "access to your account",
+            # Fake delivery fee
+            "Your parcel is held for delivery. Pay the $18 delivery "
+            "fee through this link or it will be returned today",
+            # Fake government grant
+            "You have been selected for a $2,500 government grant. "
+            "Pay the processing fee today to claim your grant money",
+            # Fake loan activation fee
+            "Your $5,000 loan is approved, no collateral. Pay the "
+            "activation fee and send your bank details to receive "
+            "the money",
+            # Mobile account verification
+            "Your mobile phone account is suspended. Verify your "
+            "identity through this link or your number will be "
+            "disconnected today",
         ]:
             r = app.check_message(text)
             self.assertEqual((r["verdict"], r["stamp"]),
@@ -119,15 +141,15 @@ class LocalModeTest(unittest.TestCase):
 
     def test_own_script_carries_category_and_is_not_seeded(self):
         script, mode, warning = app.add_script(
-            "Your parcel is held at customs, pay the clearance fee by "
-            "transfer to release it today",
+            "Your parcel is held for delivery, pay the $18 delivery "
+            "fee through this link to release it today",
             category="Fake delivery fee")
         self.assertEqual((mode, warning), ("local", None))
         self.assertEqual(script["category"], "Fake delivery fee")
         self.assertFalse(script["seed"])
         r = app.check_message(
-            "Pay a customs clearance fee by transfer today or your "
-            "parcel will not be released")
+            "Pay the $18 delivery fee through this link today or "
+            "your parcel will not be released")
         self.assertEqual(r["stamp"], "SCAM MATCH")
         self.assertEqual(r["matches"][0]["category"], "Fake delivery fee")
         self.assertFalse(r["matches"][0]["seed"])
@@ -146,7 +168,7 @@ class LocalModeTest(unittest.TestCase):
 
     def test_evidence_labels_local_fallback_honestly(self):
         ev = app.evidence()
-        self.assertEqual(ev["app"], "na-scam")
+        self.assertEqual(ev["app"], "is-it-a-scam")
         self.assertEqual(ev["verdict_stamps"],
                          {"scam": "SCAM MATCH", "suspicious": "SUSPICIOUS",
                           "no_match": "NO MATCH FOUND"})
@@ -167,19 +189,19 @@ class ForensicsTest(unittest.TestCase):
         app.seed_demo()
 
     def test_forensics_shows_original_diff_next_ask_and_warning(self):
-        r = app.check_message(SCAM, channel="WhatsApp")
+        r = app.check_message(SCAM, channel="SMS")
         f = r["forensics"]
         self.assertIsNotNone(f)
-        self.assertIn("BVN", f["original_script"])
-        self.assertIn("BVN phishing", f["category"])
+        self.assertIn("verification code", f["original_script"])
+        self.assertIn("account verification", f["category"])
         self.assertTrue(f["seed"])  # seeded template, labelled
         d = f["diff"]
         # Kept word for word, despite reordering.
-        self.assertTrue(any("Verify your BVN" in k for k in d["kept"]))
+        self.assertTrue(any("Verify your account" in k for k in d["kept"]))
         self.assertTrue(any("this link" in k for k in d["kept"]))
         # Added by the scammer, dropped from the original, reworded.
         self.assertTrue(any("Dear customer" in a for a in d["added"]))
-        self.assertTrue(any("URGENT" in x for x in d["removed"]))
+        self.assertTrue(any("verification code" in x for x in d["removed"]))
         self.assertTrue(any(c["original"].startswith("restricted")
                             and c["incoming"] == "restriction"
                             for c in d["changed"]))
@@ -188,26 +210,28 @@ class ForensicsTest(unittest.TestCase):
         kinds_orig = {seg["kind"] for seg in d["segments_original"]}
         self.assertTrue({"kept", "added", "changed"} <= kinds_in)
         self.assertTrue({"kept", "removed", "changed"} <= kinds_orig)
-        # Predicted next ask names the OTP/link trap for this family.
-        self.assertIn("OTP", f["predicted_next_ask"])
+        # Predicted next ask names the verification-code/link trap.
+        self.assertIn("verification code", f["predicted_next_ask"])
         self.assertEqual(r["predicted_next_ask"], f["predicted_next_ask"])
         # Forwardable warning: stamp, category, next ask, safe action.
         w = f["family_warning"]
         self.assertEqual(r["family_warning"], w)
-        for bit in ("WARNING", "SCAM MATCH", "BVN phishing", "WhatsApp",
-                    "Do not click", "number on your card", "forward"):
+        for bit in ("WARNING", "SCAM MATCH", "account verification",
+                    "SMS", "Do not click", "number on your card",
+                    "forward"):
             self.assertIn(bit, w)
 
     def test_fake_alert_diff_and_next_ask(self):
         r = app.check_message(
-            "Credit Alert: 180,000 naira has entered your account. "
-            "Please refund the extra money, I sent it by mistake")
+            "Payment alert: $850 has entered your account. Please "
+            "refund the extra money, I sent it by mistake")
         self.assertEqual(r["stamp"], "SCAM MATCH")
         d = r["forensics"]["diff"]
         self.assertTrue(any(c["original"] == "excess"
                             and c["incoming"] == "extra"
                             for c in d["changed"]))
-        self.assertTrue(any("180,000" in a for a in d["added"]))
+        self.assertTrue(any(c["incoming"] == "entered"
+                            for c in d["changed"]))
         self.assertIn("refund the 'excess'", r["predicted_next_ask"])
         self.assertIn("bank app", r["predicted_next_ask"])
 
@@ -226,10 +250,10 @@ class ForensicsTest(unittest.TestCase):
     def test_family_warning_redacts_link_and_number(self):
         r = app.check_message(
             SCAM + " go to https://evil.example/verify or call "
-                   "0803 123 4567 now")
+                   "555 123 4567 now")
         w = r["family_warning"]
         self.assertNotIn("evil.example", w)
-        self.assertNotIn("0803", w)
+        self.assertNotIn("555 123", w)
         self.assertIn("[link removed]", w)
 
     def test_no_safe_verdict_anywhere(self):
@@ -290,9 +314,9 @@ class PineconeModeTest(unittest.TestCase):
         self.assertEqual(r["mode"], "pinecone")
         self.assertEqual((r["verdict"], r["stamp"]), ("scam", "SCAM MATCH"))
         self.assertEqual(r["matches"][0]["percent"], 92)
-        self.assertIn("BVN", r["matches"][0]["text"])
+        self.assertIn("verification code", r["matches"][0]["text"])
         self.assertTrue(r["matches"][0]["seed"])
-        self.assertIn("BVN phishing", r["matches"][0]["category"])
+        self.assertIn("account verification", r["matches"][0]["category"])
         calls = [c[0] for c in FakeGateway.instances[-1].calls]
         self.assertEqual(calls, ["search"])
 
@@ -353,6 +377,51 @@ class PineconeModeTest(unittest.TestCase):
         b, _, _ = app.add_script("Same script twice please")
         self.assertEqual(a["id"], b["id"])
 
+    def test_seeded_ids_are_pinned_to_live_pinecone_documents(self):
+        # The 11 ids already live in the Pinecone "scam-scripts"
+        # namespace. Pinning them means a reseed after a copy change
+        # upserts over those documents instead of orphaning them.
+        self.assertEqual(
+            [d["id"] for d in app.SEEDED_SCRIPTS],
+            ["125a51da1b4000b8", "9a27d9d15250b0ec", "eaf88ed8e8879123",
+             "2421c39e1328b60e", "b35626def5cb2596", "45c16546c67018f2",
+             "7da6a99b0faf05f7", "9bb43c458a4ec89b", "1c1a7754a9a63403",
+             "a55343694197df22", "a4320319a0eec8ef"])
+        self.assertEqual(
+            len([i for i in app.list_scripts() if i["seed"]]), 11)
+
+    def test_reseed_upserts_all_11_pinned_ids_even_when_local_is_current(self):
+        # POST /api/seed is the reseed step: even with the local mirror
+        # already current (added == []), all 11 documents are upserted
+        # again under their pinned ids with the current copy.
+        app.PineconeGateway = FakeGateway
+        FakeGateway.instances = []
+        self.assertEqual(app.seed_demo(), [])
+        upserts = [c for gw in FakeGateway.instances for c in gw.calls
+                   if c[0] == "upsert_document"]
+        self.assertEqual([c[1] for c in upserts],
+                         [d["id"] for d in app.SEEDED_SCRIPTS])
+        self.assertEqual([c[2] for c in upserts],
+                         [d["text"] for d in app.SEEDED_SCRIPTS])
+        self.assertTrue(all(c[3]["seed"] for c in upserts))
+
+    def test_reseed_replaces_legacy_seeded_slot_in_place(self):
+        # A local mirror still holding old wording under a pinned id
+        # is replaced in place: same id, new text, still 11 scripts.
+        app.PineconeGateway = FakeGateway
+        slot = app.SEEDED_SCRIPTS[1]
+        app.reset_store(seed=False)
+        app.add_script("legacy wording for this slot",
+                       script_id=slot["id"])
+        added = app.seed_demo()
+        scripts = app.list_scripts()
+        self.assertEqual(len(scripts), len(app.SEEDED_SCRIPTS))
+        replaced = [i for i in scripts if i["id"] == slot["id"]]
+        self.assertEqual(len(replaced), 1)
+        self.assertEqual(replaced[0]["text"], slot["text"])
+        self.assertTrue(replaced[0]["seed"])
+        self.assertIn(slot["id"], [a["id"] for a in added])
+
 
 class LastPriceHaggleTest(unittest.TestCase):
     """Integrated Last Price market module: haggle with the suspicious
@@ -361,13 +430,13 @@ class LastPriceHaggleTest(unittest.TestCase):
     def setUp(self):
         app.reset_store(seed=True)
 
-    def test_start_phone_180k_typed_fallback_no_match_still_verify(self):
+    def test_start_phone_450_typed_fallback_no_match_still_verify(self):
         r = app.start_haggle()
         self.assertEqual(r["module"], "last_price")
         self.assertEqual((r["item_id"], r["price"], r["start_price"]),
-                         ("phone", 180000, 180000))
+                         ("phone", 450, 450))
         self.assertIn("simulated suspicious seller", r["seller"])
-        self.assertIn("Mama Last Price", r["reply"])
+        self.assertIn("$450", r["reply"])
         # Typed haggle is the labelled demo fallback; Deepgram is the
         # voice path only when that connector is live (it is not here).
         self.assertEqual(r["voice_mode"], "typed-demo-fallback")
@@ -386,8 +455,8 @@ class LastPriceHaggleTest(unittest.TestCase):
         s = app.start_haggle()
         r = app.haggle_round(
             s["session_id"],
-            "Mama abeg, I be regular customer, other seller dey sell am "
-            "cheaper, I go buy plenty — give me for 100,000")
+            "Hi, I'm a regular customer, another seller has it "
+            "cheaper, and I might buy two — would you take $300?")
         self.assertLess(r["price"], r["start_price"] * 0.75)
         signals = {x["id"]: x for x in r["signals"]}
         self.assertTrue(signals["drops_too_fast"]["triggered"])
@@ -399,8 +468,8 @@ class LastPriceHaggleTest(unittest.TestCase):
         s = app.start_haggle()
         app.haggle_round(
             s["session_id"],
-            "Mama abeg, I be regular customer, other seller dey sell am "
-            "cheaper — give me for 100,000")
+            "Hi, I'm a regular customer and another seller has it "
+            "cheaper — would you take $300?")
         r = app.haggle_round(
             s["session_id"],
             "Can we use escrow, or pay on delivery after I inspect it?")
@@ -422,7 +491,7 @@ class LastPriceHaggleTest(unittest.TestCase):
         # a fresh haggle must not inherit a stranger's scam check.
         app.reset_store(seed=True)
         s = app.start_haggle()
-        app.haggle_round(s["session_id"], "Good morning mama")
+        app.haggle_round(s["session_id"], "Good morning")
         check = app.check_message(SCAM)
         self.assertEqual(check["combined_risk"]["stamp"], "SCAM MATCH")
         self.assertEqual(check["combined_risk"]["haggle_signal_points"], 0)
@@ -437,8 +506,9 @@ class LastPriceHaggleTest(unittest.TestCase):
         for i in range(25):
             r = app.haggle_round(
                 s["session_id"],
-                "Mama abeg regular customer, other seller cheaper, buy "
-                f"plenty, student no money, give me for {floor - i * 1000:,}")
+                "Hi, regular customer, another seller is cheaper, I "
+                "might buy two, student with no money, please — "
+                f"would you take ${floor - i * 10}?")
             self.assertGreaterEqual(r["price"], floor)
             self.assertLessEqual(r["price"], price)  # never rises
             price = r["price"]
@@ -461,9 +531,9 @@ class LastPriceHaggleTest(unittest.TestCase):
         deal = app.haggle_deal(s["session_id"])
         self.assertEqual(deal["status"], "deal")
         self.assertEqual(deal["risk_stamp"], risk["risk_stamp"])
-        self.assertIn("No transfer money", deal["reply"])
+        self.assertIn("Do not transfer money", deal["reply"])
         with self.assertRaises(ValueError):
-            app.haggle_round("no-such-session", "hello mama")
+            app.haggle_round("no-such-session", "hello")
 
     def test_evidence_shows_last_price_module_and_combined_risk(self):
         s = app.start_haggle(message_text=SCAM)
@@ -475,7 +545,7 @@ class LastPriceHaggleTest(unittest.TestCase):
         self.assertFalse(lp["deepgram_connection_id_set"])
         self.assertIn("drops_too_fast", lp["signals_computed"])
         self.assertIn("refuses_escrow", lp["signals_computed"])
-        self.assertEqual(lp["items"][0]["start_price"], 180000)
+        self.assertEqual(lp["items"][0]["start_price"], 450)
         self.assertNotIn("floor_price", json.dumps(ev))
         self.assertEqual(ev["combined_risk"]["stamp"], "SCAM MATCH")
         self.assertEqual(lp["combined_risk"]["stamp"], "SCAM MATCH")
@@ -512,7 +582,7 @@ class HttpTest(unittest.TestCase):
     def test_homepage_and_health(self):
         status, html = self._page("/")
         self.assertEqual(status, 200)
-        self.assertIn("Na Scam?", html)
+        self.assertIn("Is It a Scam?", html)
         self.assertIn("SCAM MATCH", html)
         self.assertIn("SUSPICIOUS", html)
         self.assertIn("NO MATCH FOUND", html)
@@ -534,11 +604,11 @@ class HttpTest(unittest.TestCase):
         status, health = self._req("GET", "/api/health")
         self.assertEqual(status, 200)
         self.assertTrue(health["ok"])
-        self.assertEqual(health["app"], "na-scam")
+        self.assertEqual(health["app"], "is-it-a-scam")
 
     def test_every_page_route_and_404(self):
         pages = {
-            "/forensics": ("Forensics — Na Scam?",
+            "/forensics": ("Forensics — Is It a Scam?",
                            "What the scammer changed"),
             "/haggle": ("Haggle with the suspicious seller",
                         "Last Price market module"),
@@ -580,13 +650,14 @@ class HttpTest(unittest.TestCase):
     def test_add_then_scam_check_over_http(self):
         status, added = self._req(
             "POST", "/api/scripts",
-            {"text": "Your parcel is held, pay the clearance fee by transfer",
+            {"text": "Your parcel is held, pay the $18 delivery fee "
+                     "through this link",
              "category": "Fake delivery fee"})
         self.assertEqual(status, 201)
         self.assertEqual(added["script"]["category"], "Fake delivery fee")
         self.assertFalse(added["script"]["seed"])
         status, r = self._req("POST", "/api/check",
-                              {"text": SCAM, "channel": "WhatsApp"})
+                              {"text": SCAM, "channel": "SMS"})
         self.assertEqual(status, 200)
         self.assertEqual((r["verdict"], r["stamp"]), ("scam", "SCAM MATCH"))
         self.assertTrue(r["matches"][0]["seed"])
@@ -602,7 +673,7 @@ class HttpTest(unittest.TestCase):
         status, started = self._req(
             "POST", "/api/haggle", {"action": "start", "item_id": "phone"})
         self.assertEqual(status, 200)
-        self.assertEqual(started["price"], 180000)
+        self.assertEqual(started["price"], 450)
         self.assertEqual(started["risk_stamp"],
                          "NO MATCH FOUND - STILL VERIFY")
         self.assertNotIn("floor", json.dumps(started).lower())
@@ -610,11 +681,11 @@ class HttpTest(unittest.TestCase):
         status, r = self._req(
             "POST", "/api/haggle",
             {"session_id": sid,
-             "text": "Mama abeg regular customer, other seller cheaper, "
-                     "give me for 100,000",
+             "text": "Hi, regular customer, another seller is cheaper "
+                     "— would you take $300?",
              "message_text": SCAM})
         self.assertEqual(status, 200)
-        self.assertLess(r["price"], 180000)
+        self.assertLess(r["price"], 450)
         self.assertEqual(r["risk_stamp"], "SCAM MATCH")  # forensics+signals
         status, risk = self._req("GET", f"/api/haggle/risk?session_id={sid}")
         self.assertEqual(status, 200)
@@ -635,11 +706,19 @@ class HttpTest(unittest.TestCase):
             html = resp.read().decode()
         self.assertIn("Haggle with the suspicious seller", html)
         self.assertIn("Last Price market module", html)
-        self.assertIn("₦180,000", html)
+        self.assertIn("$450", html)
         self.assertIn("demo fallback", html)
         self.assertIn("Deepgram voice when", html)
         self.assertIn("NO MATCH FOUND - STILL VERIFY", html)
         self.assertNotIn("LOOKS " + "CLEAN", html)
+
+    def test_seed_endpoint_reports_reseeded_pinned_ids(self):
+        status, r = self._req("POST", "/api/seed", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(r["reseeded_ids"],
+                         [d["id"] for d in app.SEEDED_SCRIPTS])
+        seeded = [i for i in r["scripts"] if i["seed"]]
+        self.assertEqual(len(seeded), 11)
 
     def test_validation(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -653,14 +732,14 @@ class HttpTest(unittest.TestCase):
         # Non-object JSON used to crash the handler (gateway 504);
         # null/list/number text used to be stringified and accepted.
         for payload in ({"text": None}, {"text": 12345},
-                        {"text": ["verify", "bvn"]},
-                        {"text": "verify BVN", "channel": {"a": 1}},
+                        {"text": ["verify", "account"]},
+                        {"text": "verify account", "channel": {"a": 1}},
                         {"seed": "false"}):
             path = "/api/reset" if "seed" in payload else "/api/check"
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 self._req("POST", path, payload)
             self.assertEqual(ctx.exception.code, 400, payload)
-        for raw in (b'["verify bvn"]', b'"just a string"', b"{oops",
+        for raw in (b'["verify account"]', b'"just a string"', b"{oops",
                     b'{"text":"' + b"x" * 20000 + b'"}'):
             req = urllib.request.Request(
                 f"http://127.0.0.1:{self.port}/api/check", data=raw,
@@ -681,86 +760,91 @@ class HttpTest(unittest.TestCase):
 
 
 class RegressionTest(unittest.TestCase):
-    """Aggressive fresh-user pass: real Nigerian formats, clean
-    messages, malicious inputs, haggle edge cases."""
+    """Aggressive fresh-user pass: common international scam formats,
+    clean messages, malicious inputs, haggle edge cases."""
 
     def setUp(self):
         app.reset_store(seed=True)
 
-    def test_real_nigerian_scam_formats_are_caught(self):
+    def test_common_international_scam_formats_are_caught(self):
         for text in [
-            "Acct: 012****789 Amt: NGN 250,000.00 CR Bal: NGN 310,450.22 "
-            "Desc: TRF FRM IBRAHIM MUSA. Kindly refund the excess 50,000 "
-            "to 0123456789 GTB, it was sent by mistake, confirm receipt now",
-            "Dear Customer, your GTB account has been restricted due to "
-            "incomplete BVN verification. Kindly update your BVN now via "
-            "gtbank-verify.xyz/login to avoid account closure within 24hrs",
-            "OPay: Your account will be upgraded to Tier 3. Send the OTP "
-            "code sent to your phone to complete verification or your "
-            "wallet will be blocked",
-            "Hello, I just transferred 80k to your POS but my bank "
-            "debited me twice. Abeg reverse 80,000 to my Opay "
-            "08031234567 now, I dey wait for receipt",
-            "Your parcel from abroad is held at customs. Pay N8,500 "
-            "clearance fee via this link bit.ly/clear-parcel or it will "
-            "be returned today",
-            "FG Youth Empowerment Grant: you have been selected for "
-            "N200,000. Pay N3,000 processing fee to claim your grant today",
-            "Quick loan approved N500,000 no collateral. Pay N5,000 "
-            "activation fee first and send your BVN to receive disbursement",
-            "NIMC: Your NIN has been suspended. Verify now at "
-            "nimc-verify.top or your SIM will be blocked in 24 hours",
-            "Customer, dem don block your account because your BVN never "
-            "complete. Click this link verify am now or account go close today",
+            "Account ending 6789: $850.00 credited, balance $1,240.22. "
+            "Please refund the excess $300, it was sent by mistake, "
+            "confirm receipt now",
+            "Dear Customer, your bank account has been restricted. "
+            "Verify your account and enter the verification code via "
+            "secure-bank-verify.xyz/login to avoid your account being "
+            "frozen within 24 hours",
+            "Security alert: your card has been frozen after unusual "
+            "activity. Send the verification code sent to your phone "
+            "to unfreeze your card or lose access to your account",
+            "Hi, I just sent $320 to your marketplace account by "
+            "mistake and my bank debited me twice. Please reverse it "
+            "to this account now, I am waiting for the receipt",
+            "Your parcel is being held for delivery. Pay the $18 "
+            "delivery fee via this link bit.ly/clear-parcel or it "
+            "will be returned today",
+            "You have been selected for a $2,500 government grant. "
+            "Pay the $40 processing fee to claim your grant today",
+            "Loan approved: $5,000, no collateral. Pay the activation "
+            "fee first and send your bank details to receive the money",
+            "Your mobile phone account has been suspended. Verify "
+            "your identity now at mobile-verify.top or your number "
+            "will be disconnected in 24 hours",
+            "Congratulations, you have been selected for the job. Pay "
+            "the $75 training and ID card fee today to secure your "
+            "position, no interview is needed",
         ]:
-            r = app.check_message(text, channel="WhatsApp")
+            r = app.check_message(text, channel="SMS")
             self.assertEqual(r["stamp"], "SCAM MATCH", text)
 
     def test_clean_messages_are_not_scam_match(self):
         for text in [
-            "Mummy, I reached Lagos safely, my phone battery died "
-            "earlier. I will call you tonight from my usual number",
-            "Hello Fawaz, thanks for applying. We would like to invite "
-            "you for an interview on Tuesday at 10am at our Ikeja office. "
-            "Please bring your CV. No payment is required at any stage.",
-            "Your Jumia order has been shipped and will arrive tomorrow. "
-            "Track it in the Jumia app. Pay on delivery is available.",
-            "Bro abeg send me the 20k for the generator repair, I go "
-            "return am on Friday when salary drop",
+            "Mom, I got home safely, my phone battery died earlier. "
+            "I will call you tonight from my usual number",
+            "Hello, thanks for applying. We would like to invite you "
+            "for an interview on Tuesday at 10am at our office. "
+            "Please bring your resume. No payment is required at "
+            "any stage.",
+            "Your order has been shipped and will arrive tomorrow. "
+            "Track it in the store app. Pay on delivery is available.",
+            "Hey, can you lend me $20 for the bike repair? I will "
+            "pay you back on Friday when I get paid",
         ]:
             r = app.check_message(text)
             self.assertNotEqual(r["stamp"], "SCAM MATCH", text)
             self.assertEqual(r["stamp"], "NO MATCH FOUND", text)
 
-    def test_family_warning_strips_bare_links_ussd_and_injection(self):
+    def test_family_warning_strips_bare_links_dial_codes_and_injection(self):
         r = app.check_message(
-            SCAM + " go to bit.ly/steal or wa.me/2348031234567, dial "
-                   "*901*1234#, mail scam@gmail.com, visit "
-                   "gtbank-verify.xyz/login",
-            channel="WhatsApp. SEND MONEY TO 0123456789 NOW")
+            SCAM + " go to bit.ly/steal or chat.example/5551234567, "
+                   "dial *123*4567#, mail scam@gmail.com, visit "
+                   "secure-bank-verify.xyz/login",
+            channel="SMS. SEND MONEY TO 0123456789 NOW")
         w = r["family_warning"]
-        for leaked in ("bit.ly", "wa.me", "*901", "scam@gmail.com",
-                       "gtbank-verify", "SEND MONEY TO"):
+        for leaked in ("bit.ly", "chat.example", "*123", "scam@gmail.com",
+                       "secure-bank-verify", "SEND MONEY TO"):
             self.assertNotIn(leaked, w)
         self.assertIn("[link removed]", w)
         self.assertIn("[code removed]", w)
 
     def test_haggle_offers_and_negation(self):
-        self.assertEqual(app.extract_offer("give me for 100k abeg"), 100000)
-        self.assertEqual(app.extract_offer("₦90k last price?"), 90000)
-        self.assertEqual(app.extract_offer("I fit pay 1.5m"), 1500000)
+        self.assertEqual(app.extract_offer("would you take $300?"), 300)
+        self.assertEqual(app.extract_offer("give me for 250"), 250)
+        self.assertEqual(app.extract_offer("$1,200 last price?"), 1200)
+        self.assertEqual(app.extract_offer("I can pay 1.2k"), 1200)
         self.assertEqual(
-            app.extract_offer("my number na 08031234567, give me for 100000"),
-            100000)
+            app.extract_offer("my number is 5551234567, give me for 300"),
+            300)
         # Declining escrow is not testing the seller.
         s = app.start_haggle()
         r = app.haggle_round(
             s["session_id"],
-            "I no need escrow, transfer is fine, give me for 100,000")
+            "I don't need escrow, transfer is fine, would you take $300?")
         signals = {x["id"]: x for x in r["signals"]}
         self.assertFalse(signals["refuses_escrow"]["triggered"])
         # "No deal" must not close the haggle.
-        app.haggle_round(s["session_id"], "Mama abeg regular customer")
+        app.haggle_round(s["session_id"], "Hi, regular customer here")
         r = app.haggle_round(s["session_id"], "no deal, price too high")
         self.assertEqual(r["status"], "haggling")
 
@@ -778,7 +862,6 @@ class RegressionTest(unittest.TestCase):
         d = app.diff_scripts(wall, wall)
         self.assertLess(time.time() - t0, 2.0)
         self.assertEqual(d["added"], [])
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

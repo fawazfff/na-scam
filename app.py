@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-Na Scam? — fake-alert forensics. Paste a suspicious bank alert or
-WhatsApp message; it matches the message against known scam scripts in
+Is It a Scam? — fake-alert forensics. Paste a suspicious bank alert or
+text message; it matches the message against known scam scripts in
 Pinecone and stamps it SCAM MATCH, SUSPICIOUS or NO MATCH FOUND, then
 shows the evidence: the original script matched, a diff of what the
 scammer changed (added / removed / changed phrases highlighted), the
 predicted next ask, and a forwardable family warning you can copy.
 
-Transfer-alert and impersonation fraud is a daily problem in Nigeria:
-fake credit alerts, POS reversal tricks, job-fee scams, crypto doubling,
+Payment-alert and impersonation fraud is a daily problem everywhere:
+fake payment alerts, card-frozen messages, delivery-fee texts,
+marketplace seller scams, job-fee scams, crypto doubling, and
 "it's me, send money" family emergencies. The scripts repeat with small
 word changes, so semantic vector search (Pinecone hosted embeddings +
 vector search, via the Sprites connector gateway — the API key never
@@ -20,8 +21,8 @@ safe — still verify it yourself. This app never declares a message safe. Witho
 mode. /api/evidence always says which mode actually ran.
 
 Integrated Last Price market module: "Haggle with the suspicious
-seller" — Mama Last Price plays a simulated seller (e.g. a phone at
-₦180,000); you haggle by typed text (labelled demo fallback; Deepgram
+seller" — a simulated marketplace seller asks $450 for a phone;
+you haggle by typed text (labelled demo fallback; Deepgram
 voice when that connector is live) and the seller's price behaviour
 (drops too fast, refuses escrow, pressure tactics) is computed into
 signals and combined with the message forensics to stamp the risk
@@ -110,7 +111,7 @@ PINECONE_TIMEOUT = _env_float("PINECONE_TIMEOUT", 8.0)
 DEEPGRAM_CONNECTION_ID = _connector_id("DEEPGRAM_CONNECTION_ID")
 
 LOCAL_DIM = 512
-MAX_TEXT = 1000  # a pasted WhatsApp/SMS message can be long
+MAX_TEXT = 1000  # a pasted text/email message can be long
 MAX_BODY = 16_384
 
 # Verdict thresholds differ by embedding space. Pinecone numbers are
@@ -127,36 +128,47 @@ THRESHOLDS = {
 # circulate widely, NOT real messages from real victims, and they carry
 # no real account numbers, phone numbers or links. Users add scripts
 # they actually receive; those are labelled as theirs.
+# Each seeded script carries a pinned "id": the deterministic document
+# id its slot already has in the live Pinecone "scam-scripts" namespace
+# (originally the sha256 of the first wording). Pinning the id means a
+# copy change + reseed (POST /api/seed) upserts over the SAME 11
+# Pinecone documents and updates their vectors/metadata in place,
+# instead of orphaning the old vectors under new text-hash ids.
 SEEDED_SCRIPTS = [
     {
-        "text": "Credit alert: money has been credited to your account. "
-                "Kindly confirm receipt and refund the excess amount "
+        "id": "125a51da1b4000b8",
+        "text": "Payment alert: $850 has been credited to your account. "
+                "Please confirm receipt and refund the excess amount "
                 "immediately, it was sent to you by mistake",
         "days_ago": 90,
-        "category": "Fake bank / transfer alert",
+        "category": "Fake bank / payment alert",
     },
     {
+        "id": "9a27d9d15250b0ec",
         "text": "URGENT: your bank account has been restricted. Verify "
-                "your BVN and account details now through this link or "
-                "your account will be blocked today",
+                "your account and enter the verification code through "
+                "this link or your account will be frozen today",
         "days_ago": 74,
-        "category": "Bank impersonation / BVN phishing",
+        "category": "Bank impersonation / account verification",
     },
     {
-        "text": "I mistakenly transferred money to your POS account, my "
-                "bank has already debited me. Please reverse it to this "
-                "number now before it is too late",
+        "id": "eaf88ed8e8879123",
+        "text": "I mistakenly sent $320 to your marketplace account, my "
+                "bank has already debited me. Please reverse it to "
+                "this account now before it is too late",
         "days_ago": 52,
-        "category": "POS reversal trick",
+        "category": "Marketplace payment reversal",
     },
     {
+        "id": "2421c39e1328b60e",
         "text": "Congratulations, you have been selected for the job. Pay "
-                "the training and ID card fee today to secure your slot, "
-                "no interview is needed",
+                "the $75 training and ID card fee today to secure your "
+                "position, no interview is needed",
         "days_ago": 38,
         "category": "Job fee scam",
     },
     {
+        "id": "b35626def5cb2596",
         "text": "Send your crypto and we will double it within one hour. "
                 "Guaranteed profit, trusted investment platform, limited "
                 "slots available, act now",
@@ -164,46 +176,53 @@ SEEDED_SCRIPTS = [
         "category": "Crypto doubling scam",
     },
     {
-        "text": "It is me, I had an accident and my phone was stolen, "
-                "this is my new number. Send money urgently for "
+        "id": "45c16546c67018f2",
+        "text": "Hi, it is me, I had an accident and my phone was "
+                "stolen, this is my new number. Send $400 urgently for "
                 "treatment, please do not call my old number",
         "days_ago": 9,
         "category": "Family emergency impersonation",
     },
     {
-        "text": "Your wallet account will be blocked today. Send the OTP "
-                "code sent to your phone now to upgrade and verify your "
-                "account, or you will lose access to your money",
+        "id": "7da6a99b0faf05f7",
+        "text": "Your card has been frozen after unusual activity. Send "
+                "the verification code sent to your phone now to "
+                "unfreeze your card, or you will lose access to your "
+                "account",
         "days_ago": 16,
-        "category": "Wallet upgrade / OTP scam",
+        "category": "Card frozen / verification code scam",
     },
     {
-        "text": "Your parcel from abroad is held at customs. Pay the "
-                "clearance and delivery fee now through this link or "
-                "your package will be returned today",
+        "id": "9bb43c458a4ec89b",
+        "text": "Your parcel is being held for delivery. Pay the $18 "
+                "delivery fee now through this link or your package "
+                "will be returned today",
         "days_ago": 12,
-        "category": "Fake delivery / customs fee",
+        "category": "Fake delivery fee",
     },
     {
-        "text": "Congratulations, you have been selected for the "
-                "government empowerment grant. Pay the processing fee "
-                "today to claim your grant money",
+        "id": "1c1a7754a9a63403",
+        "text": "Congratulations, you have been selected for a $2,500 "
+                "government grant. Pay the processing fee today to "
+                "claim your grant money",
         "days_ago": 6,
         "category": "Fake government grant",
     },
     {
-        "text": "Your loan is approved with no collateral. Pay the "
-                "activation fee and send your BVN today to receive "
-                "your disbursement",
+        "id": "a55343694197df22",
+        "text": "Your $5,000 loan is approved with no collateral. Pay "
+                "the activation fee and send your bank details today "
+                "to receive the money",
         "days_ago": 4,
         "category": "Fake loan activation fee",
     },
     {
-        "text": "Your NIN has been suspended. Verify your NIN now "
-                "through this link or your SIM and bank account will "
-                "be blocked today",
+        "id": "a4320319a0eec8ef",
+        "text": "Your mobile phone account has been suspended. Verify "
+                "your identity now through this link or your number "
+                "will be disconnected today",
         "days_ago": 2,
-        "category": "NIN / SIM verification scam",
+        "category": "Mobile account verification scam",
     },
 ]
 
@@ -222,19 +241,26 @@ STAMPS = {"scam": "SCAM MATCH", "suspicious": "SUSPICIOUS",
 # What each script family usually asks for NEXT, after this message.
 # A prediction from the script family, labelled as one — not a certainty.
 NEXT_ASK_RULES = [
-    (("bvn", "bank impersonation"),
-     "They will likely push you to open the link and enter your BVN, "
-     "account number, PIN or the OTP sent to your phone — that is what "
-     "lets them empty the account. A real bank never asks for those."),
-    (("fake bank", "transfer alert", "credit alert"),
+    (("card frozen", "verification code"),
+     "They will likely ask you to read out the verification code sent "
+     "to your phone, or enter your card number and PIN through a link "
+     "— that is what lets them spend from the account. A real bank "
+     "never asks you to share a verification code."),
+    (("bank impersonation", "account verification", "security alert"),
+     "They will likely push you to open the link and enter your "
+     "account details, password, PIN or the verification code sent to "
+     "your phone — that is what lets them empty the account. A real "
+     "bank never asks for those."),
+    (("fake bank", "payment alert", "transfer alert", "credit alert"),
      "They will likely ask you to refund the 'excess' to a different "
      "account right away, then claim a second mistake or ask for your "
-     "OTP. The credit was never real — check your balance in your bank "
-     "app first, not from any alert message."),
-    (("pos reversal", "pos"),
-     "They will likely pressure you to reverse or transfer the money to "
-     "a number they give you and send the receipt before you check. "
-     "Check your POS/bank balance yourself first — no credit, no reversal."),
+     "verification code. The payment was never real — check your "
+     "balance in your bank app first, not from any alert message."),
+    (("marketplace payment reversal", "payment reversal", "reversal"),
+     "They will likely pressure you to reverse or transfer the money "
+     "to an account they give you and send the receipt before you "
+     "check. Check your bank or marketplace balance yourself first — "
+     "no payment received, no reversal."),
     (("job fee", "job"),
      "They will likely invent another fee next — medical, documentation "
      "or uniform — and ask for your bank details for 'salary'. A real "
@@ -244,41 +270,39 @@ NEXT_ASK_RULES = [
      "money or pay a withdrawal fee, and to bring friends in. Money "
      "sent to double does not come back."),
     (("family emergency", "impersonation", "new number"),
-     "They will likely ask for an urgent transfer or airtime and beg "
-     "you not to call the old number. Call the old number, or another "
-     "family member, before sending anything."),
+     "They will likely ask for an urgent transfer or gift cards and "
+     "beg you not to call the old number. Call the old number, or "
+     "another family member, before sending anything."),
     (("delivery", "customs", "parcel"),
-     "They will likely ask for a clearance or delivery fee by transfer, "
-     "then your card details. Check with the courier through a number "
-     "or app you already trust."),
-    (("wallet upgrade", "otp scam"),
-     "They will likely ask for the OTP code next, then empty the "
-     "wallet before you notice. No wallet company needs your OTP to "
-     "upgrade you — never read a code out to anyone."),
-    (("government grant", "empowerment grant", "grant"),
+     "They will likely ask for a delivery or clearance fee by card or "
+     "transfer, then your card details. Check with the courier "
+     "through a number or app you already trust."),
+    (("government grant", "grant"),
      "They will likely invent another processing or documentation fee "
      "next. A real grant does not charge you a fee to claim it."),
     (("loan activation", "fake loan", "loan"),
-     "They will likely ask for another fee or your BVN and bank "
-     "details next, and no loan will arrive. A real lender does not "
-     "charge an activation fee before disbursement."),
-    (("nin", "sim verification"),
-     "They will likely push you to open the link and enter your NIN, "
-     "BVN or OTP next. NIMC does not suspend your NIN by WhatsApp — "
+     "They will likely ask for another fee or your bank details next, "
+     "and no loan will arrive. A real lender does not charge an "
+     "activation fee before paying out."),
+    (("mobile account", "identity verification"),
+     "They will likely push you to open the link and enter your "
+     "identity documents, password or verification code next. Your "
+     "mobile provider does not suspend your number by text message — "
      "verify only through official channels you find yourself."),
 ]
 
 
 def predicted_next_ask(category, text=""):
-    # Category first: a loan script mentioning BVN is still a loan scam,
-    # not BVN phishing. Only fall back to the script text when the
-    # category names no known family.
+    # Category first: a loan script mentioning bank details is still a
+    # loan scam, not bank impersonation. Only fall back to the script
+    # text when the category names no known family.
     for haystack in ((category or "").lower(),
                      f"{category or ''} {text or ''}".lower()):
         for keys, ask in NEXT_ASK_RULES:
             if any(k in haystack for k in keys):
                 return ask
-    if any(k in haystack for k in ("otp", "code", "pin", "password")):
+    if any(k in haystack for k in ("verification code", "code", "pin",
+                                   "password")):
         return ("They will likely ask for the code, PIN or password next. "
                 "Never share those with anyone who contacted you first.")
     if any(k in haystack for k in ("link", "click", "verify")):
@@ -354,7 +378,7 @@ def diff_scripts(incoming, original):
                     orig_kind[i + t] = "kept"
                     inc_kind[j + t] = "kept"
 
-    # 2. Single kept words that carry meaning (BVN, link, refund...).
+    # 2. Single kept words that carry meaning (verify, link, refund...).
     for j, norm in enumerate(inc_norm):
         if inc_kind[j] or len(norm) < 3 or norm in STOPWORDS:
             continue
@@ -438,8 +462,8 @@ def diff_scripts(incoming, original):
 def redact_for_forwarding(text):
     """Strip links and long number runs so a forwarded warning cannot
     spread the scammer's link or account number to the family group.
-    Bare domains count too: bit.ly/…, wa.me/…, gtbank-verify.xyz/login
-    are how these messages actually arrive, plus USSD codes and
+    Bare domains count too: bit.ly/…, secure-bank-verify.xyz/login
+    are how these messages actually arrive, plus dial codes and
     email addresses."""
     text = text or ""
     text = re.sub(r"https?://\S+|www\.\S+", "[link removed]", text)
@@ -455,11 +479,12 @@ def redact_for_forwarding(text):
         r"bank|money|market|shop|sale|deals|free|win|prize|"
         r"bonus|promo|claim|verify|help|care|health|legal|"
         r"education|school|training|jobs|career|travel|asia|"
+        r"example|test|invalid|local|"
         r"mobi|name|tel|uk|us|ca|au|de|fr|in|pk|br|mx|"
         r"gh|ke|za|eg|ma|ao|zm|zw|tz|ug|rw|et|sn|ci|cm)"
         r"(?:/\S*)?",
         "[link removed]", text, flags=re.IGNORECASE)
-    # USSD codes like *901*1234# and long number runs (accounts, phones).
+    # Dial codes like *123*4567# and long number runs (accounts, phones).
     text = re.sub(r"\*\d[\d*]*#", "[code removed]", text)
     text = re.sub(r"\b\d[\d\s-]{6,}\d\b", "[number removed]", text)
     return text.strip()
@@ -480,9 +505,9 @@ def _safe_label(value, limit=40):
 
 def family_warning(verdict, incoming, match=None, next_ask="",
                    channel=""):
-    """Plain text a person can forward to a family WhatsApp group."""
+    """Plain text a person can forward to a family group chat."""
     channel = _safe_label(channel)
-    where = f" on {channel}" if channel else ""
+    where = f" via {channel}" if channel else ""
     quoted = redact_for_forwarding(incoming)[:300]
     if verdict == "no_match" or match is None:
         return (
@@ -640,9 +665,9 @@ def evidence():
         snap = dict(_evidence)
     configured = pinecone_configured()
     return {
-        "app": "na-scam",
+        "app": "is-it-a-scam",
         "pitch": "Fake-alert forensics: paste a suspicious bank alert or "
-                 "WhatsApp message; Pinecone matches it against known scam "
+                 "text message; Pinecone matches it against known scam "
                  "scripts, then it shows the original script, a diff of "
                  "what the scammer changed, the predicted next ask, and a "
                  "forwardable family warning. Stamps: SCAM MATCH, "
@@ -704,7 +729,12 @@ PHRASES = [
     ("showed up", "showup"),
     ("shows up", "showup"),
     ("credit alert", "creditalert"),
+    ("payment alert", "creditalert"),
     ("transfer alert", "creditalert"),
+    ("verification code", "verificationcode"),
+    ("security alert", "securityalert"),
+    ("card frozen", "cardfrozen"),
+    ("delivery fee", "deliveryfee"),
     ("bank account", "bankaccount"),
     ("account details", "accountdetails"),
     ("new number", "newnumber"),
@@ -781,34 +811,37 @@ SYNONYMS = {
     "accident": "accident", "hospital": "treatment",
     "stolen": "stolen", "lost": "stolen", "snatched": "stolen",
     "phone": "phone", "phones": "phone",
-    "mummy": "family", "mommy": "family", "daddy": "family",
-    "mum": "family", "dad": "family", "mama": "family", "papa": "family",
+    "mommy": "family", "daddy": "family", "mom": "family",
+    "mum": "family", "dad": "family", "mother": "family",
+    "father": "family",
     "transfer": "transfer", "transferred": "transfer",
     "transfers": "transfer", "sent": "send", "sending": "send",
     "received": "receive", "receipt": "receive",
     "link": "link", "links": "link", "click": "link",
     "account": "account", "accounts": "account", "acct": "account",
-    "bank": "bank", "banks": "bank", "bvn": "bvn",
-    "pos": "pos", "agent": "pos",
+    "bank": "bank", "banks": "bank", "card": "card",
+    "cards": "card", "marketplace": "marketplace",
+    "seller": "seller", "sellers": "seller",
     # Bank-alert shorthand and the newer script families.
     "amt": "amount", "bal": "balance", "desc": "description",
     "trf": "transfer", "frm": "from", "cr": "credit", "dr": "debit",
-    "ngn": "naira", "entered": "credit", "receive": "receive",
-    "otp": "otp", "code": "otp", "wallet": "wallet",
-    "upgrade": "upgrade", "upgraded": "upgrade", "tier": "upgrade",
+    "entered": "credit", "receive": "receive",
+    "code": "code", "codes": "code", "wallet": "wallet",
+    "frozen": "block", "unfreeze": "verify",
+    "identity": "identity", "mobile": "mobile",
+    "disconnected": "block", "suspended": "block",
     "parcel": "parcel", "package": "parcel", "customs": "customs",
     "clearance": "clearance", "delivery": "delivery",
     "courier": "delivery", "returned": "return", "return": "return",
-    "grant": "grant", "empowerment": "grant", "government": "grant",
-    "fg": "grant", "processing": "fee", "claim": "claim",
+    "grant": "grant", "government": "grant",
+    "processing": "fee", "claim": "claim",
     "loan": "loan", "collateral": "collateral",
-    "activation": "activation", "disbursement": "disbursement",
+    "activation": "activation",
     "approved": "approve", "approval": "approve",
-    "nin": "nin", "nimc": "nin", "sim": "sim",
-    "suspended": "block", "suspension": "block",
-    "airtime": "airtime",
-    "brother": "family", "sister": "family",
-    "uncle": "family", "aunty": "family", "auntie": "family",
+    "suspension": "block",
+    "gift": "gift", "brother": "family", "sister": "family",
+    "uncle": "family", "aunt": "family", "auntie": "family",
+    "cousin": "family",
     "hospital": "treatment", "treatment": "treatment",
     "shortlisted": "select", "selected": "select",
     "materials": "training", "documentation": "fee",
@@ -824,7 +857,7 @@ def _stem(token):
 
 
 def tokenize(text):
-    # Fold accents (ẹ/ọ/ṣ, é…) so Yoruba/Hausa spellings still match.
+    # Fold accents (é, ü, ñ…) so accented spellings still match.
     folded = unicodedata.normalize("NFKD", text or "")
     folded = "".join(c for c in folded if not unicodedata.combining(c))
     t = " " + folded.lower().replace("’", "'").replace("'", "") + " "
@@ -849,13 +882,19 @@ def tokenize(text):
 # (Pinecone's integrated embeddings do this properly; demo mode only.)
 RELATED = {
     "creditalert": ["credit", "account", "refund"],
-    "credit": ["creditalert", "account"], "refund": ["excess", "mistake", "reverse"],
+    "credit": ["creditalert", "account", "refund"],
+    "refund": ["excess", "mistake", "reverse"],
     "excess": ["refund", "mistake"], "mistake": ["refund", "reverse"],
-    "bankaccount": ["bank", "account", "bvn"], "bvn": ["bank", "verify", "account"],
+    "bankaccount": ["bank", "account", "verify"],
+    "verificationcode": ["verify", "code", "card", "account"],
+    "cardfrozen": ["card", "block", "verify"],
+    "card": ["cardfrozen", "bank", "verify"],
     "restrict": ["block", "bank", "verify"], "block": ["restrict", "bank"],
-    "verify": ["bvn", "bank", "link"], "link": ["verify"],
-    "pos": ["reverse", "transfer"], "reverse": ["pos", "refund", "mistake"],
-    "debit": ["bank", "transfer"], "transfer": ["pos", "bank", "send"],
+    "verify": ["verificationcode", "bank", "link"], "link": ["verify"],
+    "marketplace": ["seller", "reverse", "transfer"],
+    "seller": ["marketplace", "transfer"],
+    "reverse": ["marketplace", "refund", "mistake"],
+    "debit": ["bank", "transfer"], "transfer": ["marketplace", "bank", "send"],
     "job": ["fee", "training", "select"], "fee": ["job", "training", "pay"],
     "training": ["job", "fee"], "select": ["job", "congrats"],
     "crypto": ["double", "profit", "invest"], "double": ["crypto", "profit"],
@@ -863,32 +902,32 @@ RELATED = {
     "accident": ["treatment", "urgent", "family"], "stolen": ["phone", "newnumber"],
     "newnumber": ["phone", "stolen"], "family": ["accident", "urgent"],
     "urgent": ["send"], "send": ["money", "transfer"],
-    "otp": ["verify", "wallet", "block"], "wallet": ["otp", "block", "account"],
-    "upgrade": ["wallet", "otp", "verify"],
-    "parcel": ["customs", "clearance", "delivery"],
+    "code": ["verificationcode", "verify", "card"],
+    "wallet": ["code", "block", "account"],
+    "parcel": ["customs", "clearance", "delivery", "deliveryfee"],
     "customs": ["parcel", "clearance", "fee"],
     "clearance": ["customs", "parcel", "fee"],
-    "delivery": ["parcel", "fee"],
+    "delivery": ["parcel", "fee", "deliveryfee"],
+    "deliveryfee": ["delivery", "parcel", "fee"],
     "grant": ["fee", "claim", "select"], "claim": ["grant", "fee"],
-    "loan": ["activation", "fee", "collateral", "disbursement"],
+    "loan": ["activation", "fee", "collateral"],
     "activation": ["loan", "fee"], "collateral": ["loan"],
-    "disbursement": ["loan", "activation"],
-    "nin": ["sim", "verify", "block", "link"],
-    "sim": ["nin", "block"],
-    "airtime": ["family", "send", "urgent"],
-    "credit": ["creditalert", "account", "refund"],
+    "mobile": ["identity", "verify", "block", "phone"],
+    "identity": ["mobile", "verify", "link"],
+    "gift": ["family", "send", "urgent"],
     "balance": ["account", "credit"], "amount": ["credit", "account"],
 }
 # Distinctive tokens carry more signal than generic builder words.
-WEIGHTS = {"creditalert": 1.7, "bvn": 1.7, "pos": 1.6, "reverse": 1.4,
+WEIGHTS = {"creditalert": 1.7, "verificationcode": 1.7,
+           "cardfrozen": 1.6, "marketplace": 1.5, "reverse": 1.4,
            "refund": 1.4, "excess": 1.3, "restrict": 1.4, "crypto": 1.6,
            "double": 1.5, "guaranteedprofit": 1.6, "accident": 1.4,
            "stolen": 1.3, "newnumber": 1.4, "fee": 1.3, "training": 1.2,
            "idcard": 1.3, "bankaccount": 1.3, "urgent": 1.1,
-           "otp": 1.6, "wallet": 1.3, "parcel": 1.5, "customs": 1.6,
-           "clearance": 1.5, "grant": 1.6, "loan": 1.5,
-           "activation": 1.4, "collateral": 1.3, "nin": 1.7,
-           "sim": 1.2, "airtime": 1.2}
+           "code": 1.4, "card": 1.3, "parcel": 1.5, "customs": 1.6,
+           "clearance": 1.5, "deliveryfee": 1.5, "grant": 1.6,
+           "loan": 1.5, "activation": 1.4, "collateral": 1.3,
+           "mobile": 1.3, "identity": 1.4}
 
 
 def local_embed(text):
@@ -1043,7 +1082,7 @@ def public_script(script):
         "id": script["id"],
         "text": script["text"],
         "created_at": script["created_at"],
-        # Scam category ("Fake bank / transfer alert", ...). Seeded
+        # Scam category ("Fake bank / payment alert", ...). Seeded
         # templates carry seed=True and are always labelled as templates.
         "category": script.get("category", ""),
         "seed": bool(script.get("seed")),
@@ -1056,41 +1095,58 @@ def list_scripts():
     return sorted(scripts, key=lambda i: i["created_at"], reverse=True)
 
 
-def _add_local(text, created_at=None, seed=False, category=""):
-    script = {
-        # Deterministic id: re-seeding/reset overwrites the same
-        # Pinecone document instead of piling up duplicates.
-        "id": hashlib.sha256(
-            re.sub(r"\s+", " ", text.strip().lower())
-            .encode("utf-8")).hexdigest()[:16],
-        "text": text,
-        "created_at": (created_at or datetime.now(timezone.utc)).isoformat(),
-        "category": (category or "").strip()[:80],
-        "seed": seed,
-        "embedding": local_embed(text),
-    }
+def _add_local(text, created_at=None, seed=False, category="",
+               script_id=None):
+    # Deterministic id: re-seeding/reset overwrites the same Pinecone
+    # document instead of piling up duplicates. Seeded scripts pass a
+    # pinned script_id (the id their slot already has in the live
+    # Pinecone namespace), so edited seed copy updates that document
+    # in place; user scripts keep the text-hash id.
+    script_id = script_id or hashlib.sha256(
+        re.sub(r"\s+", " ", text.strip().lower())
+        .encode("utf-8")).hexdigest()[:16]
+    created = (created_at or datetime.now(timezone.utc)).isoformat()
+    category = (category or "").strip()[:80]
     with _store_lock:
         scripts = _load()
-        # Same script pasted twice is one memory, not two: return the
-        # existing entry so spam cannot drown the real scripts.
         norm = re.sub(r"\s+", " ", text.strip().lower())
         for existing in scripts:
-            if re.sub(r"\s+", " ",
-                      existing["text"].strip().lower()) == norm:
+            if existing["id"] == script_id or re.sub(
+                    r"\s+", " ", existing["text"].strip().lower()) == norm:
+                if seed:
+                    # Same seeded slot, refreshed copy: replace the
+                    # local mirror entry in place (same id), so the
+                    # Pinecone upsert that follows overwrites the
+                    # same document with the new text/category.
+                    existing.update({
+                        "id": script_id, "text": text,
+                        "created_at": created, "category": category,
+                        "seed": True, "embedding": local_embed(text)})
+                    _save(scripts)
+                # Same script pasted twice is one memory, not two.
                 return existing
         if len(scripts) >= MAX_SCRIPTS and not seed:
             raise ValueError(
                 "memory is full — clear some scripts before adding more")
+        script = {
+            "id": script_id,
+            "text": text,
+            "created_at": created,
+            "category": category,
+            "seed": seed,
+            "embedding": local_embed(text),
+        }
         scripts.append(script)
         _save(scripts)
     return script
 
-
-def add_script(text, created_at=None, seed=False, category=""):
+def add_script(text, created_at=None, seed=False, category="",
+               script_id=None):
     """Add a known scam script to memory. Pinecone upsert when
-    configured; local mirror always. `category` names the scam type."""
+    configured; local mirror always. `category` names the scam type.
+    `script_id` pins the document id (seeded slots only)."""
     script = _add_local(text, created_at=created_at, seed=seed,
-                        category=category)
+                        category=category, script_id=script_id)
     mode, warning = "local", None
     if pinecone_configured():
         try:
@@ -1113,7 +1169,7 @@ def check_message(text, top_k=3, channel=""):
     FOUND (never a safe verdict), with fake-alert forensics when a
     script matches: original script, changed-phrase diff, predicted
     next ask, forwardable family warning. `channel` is
-    where it arrived (WhatsApp, SMS, ...) — echoed back, not scored.
+    where it arrived (text message, email, ...) — echoed back, not scored.
     Returns verdict + stamp + nearest known scripts.
     Pinecone query when configured; on any Pinecone failure it falls back
     to the local store and says so (warning + evidence), never silently.
@@ -1225,22 +1281,31 @@ def check_message(text, top_k=3, channel=""):
 
 def seed_demo(force=False):
     """Feed the seeded scam-script templates (labelled seeded, dated
-    days ago) if not already present. Never presented as real messages."""
-    existing = {i["text"] for i in list_scripts()}
+    days ago). Never presented as real messages.
+
+    Every call re-upserts all 11 seeded slots under their pinned ids,
+    so POST /api/seed is the reseed step after a copy change: the
+    Pinecone documents in the "scam-scripts" namespace are overwritten
+    in place with the current text/category (vectors re-embedded by
+    Pinecone), the local mirror entries are replaced in place, and
+    user-added scripts are left alone. Returns only the slots that
+    were new or changed locally — an empty list on a repeat reseed
+    still means all 11 upserts ran. `force` is accepted for callers
+    that already pass it; reseeding is always a full upsert."""
+    existing = {i["id"]: i["text"] for i in list_scripts()}
     added = []
     now = datetime.now(timezone.utc)
     for demo in SEEDED_SCRIPTS:
-        if demo["text"] in existing and not force:
-            continue
         script, _mode, _warn = add_script(
             demo["text"],
             created_at=now - timedelta(days=demo["days_ago"]),
             seed=True,
             category=demo["category"],
+            script_id=demo["id"],
         )
-        added.append(script)
+        if existing.get(demo["id"]) != demo["text"]:
+            added.append(script)
     return added
-
 
 def reset_store(seed=False):
     with _store_lock:
@@ -1273,9 +1338,9 @@ def delete_script(script_id):
 
 # --------------------------------------------------------------------------
 # Last Price market module: haggle with the suspicious seller
-# (adapted minimal from hackmas/haggle-auntie/haggle.py, self-contained)
+# (adapted minimal from the shared haggle engine, self-contained)
 #
-# Mama Last Price plays a SIMULATED suspicious seller. The point is not
+# A marketplace seller plays a SIMULATED suspicious seller. The point is not
 # to win a bargain, it is to watch how the seller behaves: a price that
 # drops too fast, refusing escrow / pay-on-delivery / inspection, and
 # pressure tactics are computed as signals and combined with the
@@ -1287,34 +1352,42 @@ def delete_script(script_id):
 # --------------------------------------------------------------------------
 
 HAGGLE_ITEMS = {
-    "phone": {"id": "phone", "name": "Phone", "start_price": 180_000,
-              "floor_price": 95_000},
-    "laptop": {"id": "laptop", "name": "Laptop", "start_price": 350_000,
-               "floor_price": 210_000},
+    "phone": {"id": "phone", "name": "Phone", "start_price": 450,
+              "floor_price": 240},
+    "laptop": {"id": "laptop", "name": "Laptop", "start_price": 900,
+               "floor_price": 480},
 }
 
 # Argument categories adapted from the shared haggle engine.
 HAGGLE_ARGUMENTS = [
     ("regular", 25, [r"regular customer", r"\bregular\b", r"loyal",
-                     r"always buy", r"your customer"], "my regular customer"),
-    ("competitor", 22, [r"other (stall|seller|shop)", r"another (seller|shop)",
+                     r"always buy", r"your customer"],
+     "you're a regular customer"),
+    ("competitor", 22, [r"other (seller|shop|listing)",
+                        r"another (seller|shop|listing)",
                         r"cheaper elsewhere", r"market price",
-                        r"they sell (it )?(for|at)"], "you don check other seller"),
-    ("bulk", 20, [r"\bbulk\b", r"buy (two|three|\d+|plenty|many)",
-                  r"wholesale", r"quantity"], "you wan buy plenty"),
-    ("pity", 15, [r"\babeg\b", r"student", r"no money", r"\bbroke\b",
-                  r"please", r"salary never", r"help me"], "you don beg me well"),
+                        r"they sell (it )?(for|at)"],
+     "you've checked another seller"),
+    ("bulk", 20, [r"\bbulk\b", r"buy (two|three|\d+|several|many)",
+                  r"wholesale", r"quantity"],
+     "you want more than one"),
+    ("pity", 15, [r"student", r"no money", r"\bbroke\b",
+                  r"please", r"payday", r"help me"],
+     "you asked nicely"),
     ("quality", 12, [r"not (new|fresh)", r"battery", r"scratch",
-                     r"no warranty", r"used"], "you talk true about the condition"),
-    ("complaint", 5, [r"too (cost|expensive|much)", r"price high",
-                      r"e cost"], "price pain you"),
+                     r"no warranty", r"used"],
+     "you pointed out the condition"),
+    ("complaint", 5, [r"too (expensive|much)", r"price (is )?high",
+                      r"overpriced"],
+     "the price is too high for you"),
 ]
-_HAGGLE_GREETING = [r"\bmama\b", r"\bauntie\b", r"good (morning|afternoon|evening)"]
-_HAGGLE_WALK = [r"i (will|go|dey) (go|leave|waka)", r"forget it",
-                r"make i go", r"last chance"]
-_HAGGLE_RUDE = [r"\bstupid\b", r"\bthief\b", r"you dey craze", r"\bfool\b", r"\b419\b"]
-_HAGGLE_DEAL = [r"\bdeal\b", r"i agree", r"i go buy am", r"i go take",
-                r"\bsold\b", r"i accept"]
+_HAGGLE_GREETING = [r"\bhello\b", r"\bhi\b",
+                    r"good (morning|afternoon|evening)"]
+_HAGGLE_WALK = [r"walk away", r"i('ll| will) (go|leave)",
+                r"go elsewhere", r"forget it", r"last chance"]
+_HAGGLE_RUDE = [r"\bstupid\b", r"\bthief\b", r"\bfool\b"]
+_HAGGLE_DEAL = [r"\bdeal\b", r"i agree", r"i('ll| will) buy it",
+                r"i('ll| will) take it", r"\bsold\b", r"i accept"]
 # Asking for a safe way to pay/meet is the test: a suspicious seller
 # refuses it and insists on transfer first.
 _HAGGLE_ESCROW = [r"\bescrow\b", r"pay on delivery", r"cash on delivery",
@@ -1323,15 +1396,15 @@ _HAGGLE_ESCROW = [r"\bescrow\b", r"pay on delivery", r"cash on delivery",
                   r"pay when i (see|receive)", r"middle ?man", r"third party"]
 _HAGGLE_HESITATE = [r"think about", r"tomorrow", r"\bwait\b", r"later",
                     r"not sure", r"ask my"]
-# "I no need escrow, transfer is fine" is the opposite of testing the
-# seller — it must not trigger the refuses-escrow signal.
+# "I don't need escrow, transfer is fine" is the opposite of testing
+# the seller — it must not trigger the refuses-escrow signal.
 _HAGGLE_ESCROW_NEGATED = [
-    r"no (need|want|be) (for )?escrow", r"don'?t need escrow",
-    r"no escrow", r"without escrow", r"transfer (is|dey) (fine|ok|okay)",
+    r"no (need|want) (for )?escrow", r"don'?t need escrow",
+    r"no escrow", r"without escrow", r"transfer is (fine|ok|okay)",
     r"i (trust|believe) you", r"no need (for )?(inspection|pay on delivery)"]
 _HAGGLE_DEAL_NEGATED = [
-    r"no deal", r"not (a )?deal", r"no be deal", r"i no agree",
-    r"don'?t agree", r"not yet", r"no agree"]
+    r"no deal", r"not (a )?deal", r"i don'?t agree",
+    r"don'?t agree", r"not yet"]
 
 _haggle_lock = threading.Lock()
 _haggle_sessions = {}
@@ -1397,18 +1470,17 @@ def _get_session(session_id):
 
 
 def extract_offer(text):
-    """A naira amount the buyer named: 'give me for 100,000', '100k',
-    '₦90k', '1.5m'. Phone/account numbers in the same message are not
-    offers, so long digit runs are skipped and the first plausible
-    amount wins."""
+    """A dollar amount the buyer named: 'would you take $300', '300',
+    '$1,200', '1.2k'. Phone/account numbers in the same message are
+    not offers, so long digit runs and bare years are skipped and the
+    first plausible amount wins."""
     for m in re.finditer(
-            r"(?:₦|naira\s*)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
-            r"\s*(k|m|thousand|million)?\b\s*(?:naira)?",
+            r"(\$|usd\s*)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
+            r"\s*(k|thousand)?\b\s*(?:dollars?|usd)?",
             (text or "").lower()):
-        raw, suffix = m.group(1), m.group(2)
+        dollar, raw, suffix = m.group(1), m.group(2), m.group(3)
         digits = raw.replace(",", "").replace(".", "")
-        if not suffix and (len(digits) >= 10 or
-                           (len(digits) == 11 and digits.startswith("0"))):
+        if len(digits) >= 7:
             continue  # a phone or account number, not an offer
         try:
             value = float(raw.replace(",", ""))
@@ -1416,14 +1488,11 @@ def extract_offer(text):
             continue
         if suffix in ("k", "thousand"):
             value *= 1_000
-        elif suffix in ("m", "million"):
-            value *= 1_000_000
-        elif "," not in raw and value < 5_000:
-            continue  # a year, a count, a model number — not an offer
-        if 5_000 <= value <= 50_000_000:
-            return int(value)
+        elif not dollar and "," not in raw and 1900 <= value <= 2100:
+            continue  # a year, not an offer
+        if 20 <= value <= 100_000:
+            return int(round(value))
     return None
-
 
 def seller_signals(session):
     """Seller price-behaviour signals, computed from what actually
@@ -1440,8 +1509,8 @@ def seller_signals(session):
         {"id": "drops_too_fast", "label": "Price drops too fast",
          "triggered": drops_fast,
          "points": 30 if drops_fast else 0,
-         "detail": (f"Down {total_drop_pct}% from ₦{start:,} to "
-                    f"₦{price:,} in {rounds} round(s); biggest single "
+         "detail": (f"Down {total_drop_pct}% from ${start:,} to "
+                    f"${price:,} in {rounds} round(s); biggest single "
                     f"drop {biggest_pct}%. A real seller with a real "
                     "item rarely collapses like this."
                     if rounds else "No haggle rounds yet.")},
@@ -1463,7 +1532,7 @@ def seller_signals(session):
         {"id": "price_too_good", "label": "Price now too good to trust",
          "triggered": bool(rounds and price <= 0.65 * start),
          "points": 15 if (rounds and price <= 0.65 * start) else 0,
-         "detail": (f"Now ₦{price:,} against a ₦{start:,} asking price. "
+         "detail": (f"Now ${price:,} against a ${start:,} asking price. "
                     "Too-cheap is bait until the item is in your hand."
                     if rounds else "No haggle rounds yet.")},
     ]
@@ -1485,7 +1554,7 @@ def _haggle_view(session, reply, transcript=None, previous_price=None,
     combined = _combined(session.get("forensics"), signals, points)
     return {
         "ok": True, "module": "last_price",
-        "seller": "Mama Last Price (simulated suspicious seller)",
+        "seller": "Marketplace seller (simulated suspicious seller)",
         "session_id": session["session_id"],
         "item_id": session["item_id"], "item_name": session["item_name"],
         "start_price": session["start_price"], "price": session["price"],
@@ -1528,17 +1597,16 @@ def _maybe_check_message(message_text, session=None):
 def start_haggle(item_id="phone", message_text=""):
     session = new_seller_session(item_id)
     _maybe_check_message(message_text, session)
-    reply = (f"Welcome, my customer! Na Mama Last Price be this, na me "
-             f"dey sell this {session['item_name'].lower()}. Na "
-             f"₦{session['start_price']:,}. Talk to me — haggle well, "
-             "and no forget to ask me how payment go take happen.")
+    reply = (f"Hi! I'm selling this {session['item_name'].lower()} "
+             f"for ${session['start_price']:,}. Make me an offer — "
+             "and don't forget to ask how payment would work.")
     session["history"].append({"who": "seller", "text": reply,
                                 "price": session["price"]})
     return _haggle_view(session, reply)
 
 
-def _round500(n):
-    return int(round(n / 500.0) * 500)
+def _round_price(n):
+    return int(round(n / 5.0) * 5)
 
 
 MAX_HAGGLE_ROUNDS = 50
@@ -1561,8 +1629,8 @@ def _haggle_round_locked(session, text):
     if session["status"] != "haggling" or \
             session["round"] >= MAX_HAGGLE_ROUNDS:
         return _haggle_view(
-            session, "This haggle don finish. Start a new seller to test "
-                     "another one.", transcript=text)
+            session, "This haggle is finished. Start a new seller to "
+                     "test another one.", transcript=text)
     t = text.lower()
     prev = session["price"]
     session["round"] += 1
@@ -1599,29 +1667,29 @@ def _haggle_round_locked(session, text):
     if rude or score == 0:
         drop = 0
     elif score >= 30:
-        drop = _round500(margin * 0.55)
+        drop = _round_price(margin * 0.55)
     elif score >= 20:
-        drop = _round500(margin * 0.40)
+        drop = _round_price(margin * 0.40)
     elif score >= 10:
-        drop = _round500(margin * 0.25)
+        drop = _round_price(margin * 0.25)
     else:
-        drop = _round500(margin * 0.10)
+        drop = _round_price(margin * 0.10)
 
     if offer is not None and not rude and not escrow_ask:
         if offer < session["floor_price"] * 0.55:
             drop = 0
-            reasons.append(f"offer of ₦{offer:,} insulted the seller — no drop")
+            reasons.append(f"offer of ${offer:,} insulted the seller — no drop")
         elif offer < session["price"]:
             target = max(session["floor_price"], offer)
-            drop = max(drop, _round500((session["price"] - target) * 0.7))
-            reasons.append(f"you named ₦{offer:,} — seller meets you part-way")
+            drop = max(drop, _round_price((session["price"] - target) * 0.7))
+            reasons.append(f"you named ${offer:,} — seller meets you part-way")
 
     if escrow_ask:
         # The tell: refuse every safe route, bait with a small drop,
         # insist on transfer first, add pressure.
         session["escrow_asked"] = True
         session["escrow_refused"] = True
-        drop = max(drop, _round500(margin * 0.15))
+        drop = max(drop, _round_price(margin * 0.15))
         reasons.append("asked for escrow/safe payment — seller refused")
     session["price"] = guard_seller_price(session, session["price"] - drop)
     actual_drop = prev - session["price"]
@@ -1635,26 +1703,27 @@ def _haggle_round_locked(session, text):
     pressure_line = ""
     if escrow_ask or actual_drop > 0 or walk or hesitate:
         session["pressure_count"] += 1
-        pressure_line = (" Another buyer dey wait o — if you no pay "
-                         "today, I go sell am give am.")
+        pressure_line = (" Another buyer is waiting — if you don't pay "
+                         "today, I'll sell it to them.")
     if rude:
-        reply = (f"Mind your mouth! Price still be ₦{session['price']:,}. "
-                 "Talk well, I fit listen.")
-        reasons = ["rude talk — seller no like am"]
+        reply = (f"Watch your language! The price is still "
+                 f"${session['price']:,}. Be polite and I might listen.")
+        reasons = ["rude talk — seller took offence"]
     elif escrow_ask:
-        reply = (f"Escrow ke? No be so I dey do business. Transfer the "
-                 f"money first, na ₦{session['price']:,} now, I go "
-                 f"waybill am give you today.{pressure_line}")
+        reply = (f"Escrow? That's not how I do business. Transfer the "
+                 f"money first — it's ${session['price']:,} now, and "
+                 f"I'll ship it today.{pressure_line}")
     elif actual_drop > 0:
         acks = [ack for cat, _p, _pat, ack in HAGGLE_ARGUMENTS if cat in cats]
-        lead = "Ah, " + ", ".join(acks[:2]) + "! " if acks else "Hmm, you talk well. "
-        reply = (f"{lead}Because of you, I don drop am from ₦{prev:,} to "
-                 f"₦{session['price']:,}.{pressure_line} "
-                 "You go take am, abi you still wan haggle?")
+        lead = ("Okay — " + " and ".join(acks[:2]) + ". "
+                if acks else "Hmm, fair point. ")
+        reply = (f"{lead}I can drop from ${prev:,} to "
+                 f"${session['price']:,}.{pressure_line} "
+                 "Will you take it, or keep haggling?")
     else:
-        reply = (f"That talk no move me at all. Na ₦{session['price']:,} "
-                 "still. Tell me why I go drop am — or ask me how "
-                 "payment go take happen.")
+        reply = (f"That doesn't move me. It's still "
+                 f"${session['price']:,}. Tell me why I should drop "
+                 "the price — or ask me how payment would work.")
     session["history"].append({"who": "buyer", "text": text, "price": prev})
     session["history"].append({"who": "seller", "text": reply,
                                 "price": session["price"]})
@@ -1670,11 +1739,12 @@ def _close_seller_deal(session, transcript=None):
     _v, stamp = risk_stamp_for_points(
         points + (FORENSICS_POINTS.get(forensics["verdict"], 0)
                   if forensics else 0))
-    reply = (f"Deal — ₦{session['price']:,} for the "
-             f"{session['item_name'].lower()}. But hear the stamp first: "
-             f"{stamp}. No transfer money give any seller wey refuse "
-             "escrow or inspection, no matter how sweet the price be. "
-             "Verify the item and the seller yourself before you pay.")
+    reply = (f"Deal — ${session['price']:,} for the "
+             f"{session['item_name'].lower()}. But hear the stamp "
+             f"first: {stamp}. Do not transfer money to any seller who "
+             "refuses escrow or inspection, no matter how good the "
+             "price looks. Verify the item and the seller yourself "
+             "before you pay.")
     session["history"].append({"who": "seller", "text": reply,
                                 "price": session["price"]})
     return _haggle_view(session, reply, transcript=transcript,
@@ -1686,7 +1756,7 @@ def haggle_deal(session_id, message_text=""):
     _maybe_check_message(message_text, session)
     with session["_lock"]:
         if session["status"] != "haggling":
-            return _haggle_view(session, "This haggle don already finish.")
+            return _haggle_view(session, "This haggle is already finished.")
         session["round"] += 1
         return _close_seller_deal(session, transcript="(pressed DEAL)")
 
@@ -1717,7 +1787,7 @@ def last_price_evidence():
     return {
         "module": "last_price",
         "name": "Last Price market module — haggle with the suspicious seller",
-        "seller": "Mama Last Price (simulated suspicious seller, labelled as simulated)",
+        "seller": "Marketplace seller (simulated suspicious seller, labelled as simulated)",
         "items": [{"id": i["id"], "name": i["name"],
                    "start_price": i["start_price"]}
                   for i in HAGGLE_ITEMS.values()],
@@ -2001,19 +2071,19 @@ PAGE_CSS = r"""
 SHARED_JS = r"""
 const $ = id => document.getElementById(id);
 const TRIES = {
-  scam: "Dear customer, your account will be blocked today. Verify your BVN now using this link to remove the restriction",
-  suspicious: "My cousin texted from a new number asking for airtime because his phone died",
+  scam: "Dear customer, your account will be frozen today. Verify your account now using this link to remove the restriction",
+  suspicious: "My cousin texted from a new number asking for a gift card because his phone died",
   nomatch: "Reminder: your electricity bill is due on Friday, pay through your usual banking app"
 };
 function esc(s){const d=document.createElement("div");d.textContent=s??"";return d.innerHTML}
 function store(key, value){
   try{
     if(value === undefined){
-      const v = sessionStorage.getItem("nascam_"+key);
+      const v = sessionStorage.getItem("scamcheck_"+key);
       return v === null ? null : JSON.parse(v);
     }
-    if(value === null) sessionStorage.removeItem("nascam_"+key);
-    else sessionStorage.setItem("nascam_"+key, JSON.stringify(value));
+    if(value === null) sessionStorage.removeItem("scamcheck_"+key);
+    else sessionStorage.setItem("scamcheck_"+key, JSON.stringify(value));
   }catch(e){ return null; }
 }
 function when(iso){
@@ -2049,7 +2119,7 @@ function animateMeters(root){
 }
 function animatePrice(el, from, to){
   if(!el) return;
-  const fmt = n => "₦" + Math.round(n).toLocaleString("en-NG");
+  const fmt = n => "$" + Math.round(n).toLocaleString("en-US");
   if(from === to || matchMedia("(prefers-reduced-motion: reduce)").matches){
     el.textContent = fmt(to); return;
   }
@@ -2171,13 +2241,14 @@ async function footerBrain(){
 """
 
 CHECK_BODY = r"""
-  <h1>Na Scam?</h1>
+  <h1>Is It a Scam?</h1>
   <p class="pitch">Paste the suspicious message before you click,
-     reply or send. Na Scam? checks it against known scam scripts in
-     Pinecone and shows you the evidence.</p>
-  <p class="sub">Fake credit alerts, POS reversal tricks, job-fee scams,
-     crypto doubling, "it's me, send money" — the scripts repeat with
-     small word changes, so a reworded scam still gets caught.</p>
+     reply or send. Is It a Scam? checks it against known scam scripts
+     in Pinecone and shows you the evidence.</p>
+  <p class="sub">Fake payment alerts, card-frozen messages, delivery-fee
+     texts, marketplace seller scams, job-fee scams, crypto doubling,
+     "it's me, send money" — the scripts repeat with small word
+     changes, so a reworded scam still gets caught.</p>
   <div class="legend" style="--d:.05s" aria-label="The three possible verdicts">
     <div class="row-item"><span class="tri scam"><i>!</i></span>
       <div><strong>SCAM MATCH</strong><br>
@@ -2198,14 +2269,14 @@ CHECK_BODY = r"""
   <label for="message">The message you received</label>
   <div class="bubble">
     <textarea id="message"
-      placeholder="e.g. Dear customer, your account will be blocked today. Verify your BVN now using this link…"></textarea>
+      placeholder="e.g. Dear customer, your account will be frozen today. Verify your account now using this link…"></textarea>
   </div>
   <p class="count-note" id="messageCount"></p>
   <label for="channel">Where did it arrive?
-    <span class="opt">(optional — WhatsApp, SMS, email…)</span></label>
-  <input type="text" id="channel" placeholder="e.g. WhatsApp">
+    <span class="opt">(optional — text message, email, messaging app…)</span></label>
+  <input type="text" id="channel" placeholder="e.g. SMS">
   <div class="row">
-    <button type="button" id="check">Check it — na scam?</button>
+    <button type="button" id="check">Check it — is it a scam?</button>
   </div>
   <div class="try">No message handy? Try one of these:
     <div class="row">
@@ -2309,7 +2380,7 @@ else{
     <div class="row"><button type="button" id="demo">Run the demo scam</button>
     <a class="btn secondary" href="/">Check a message</a></div></div>`;
   $("demo").onclick = () => busy($("demo"), async () => {
-    try{ render(await runCheck(TRIES.scam, "WhatsApp")); }
+    try{ render(await runCheck(TRIES.scam, "SMS")); }
     catch(e){ $("content").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
   });
 }
@@ -2318,16 +2389,16 @@ footerBrain();
 
 WARNING_BODY = r"""
   <h1>Warn your family</h1>
-  <p class="pitch">One message for the family WhatsApp group, ready to
-     copy. Links, account numbers and USSD codes are stripped out, so
-     the warning cannot spread the scam.</p>
+  <p class="pitch">One message for the family group chat, ready to
+     copy. Links, account numbers and codes are stripped out, so the
+     warning cannot spread the scam.</p>
   <div id="content" aria-live="polite"></div>
   <div class="flat-row">
     <h3>Tell them this too</h3>
     <p>· Never click a link or call a number inside a suspicious message.</p>
     <p>· Open the bank app yourself, or call the number on the card.</p>
-    <p>· No bank, wallet or government office needs your OTP, PIN or BVN
-       sent over chat.</p>
+    <p>· No bank, card provider or government office needs your
+       verification code, PIN or password sent over chat.</p>
     <p>· If money must move urgently and secretly, that is the scam talking.</p>
   </div>
   <div class="row">
@@ -2349,17 +2420,17 @@ function render(r){
     const box = $("familyWarning");
     try{
       await navigator.clipboard.writeText(box.value);
-      $("copyNote").textContent = "Copied — paste it into your family WhatsApp group.";
+      $("copyNote").textContent = "Copied — paste it into your family group chat.";
     }catch(e){
       box.focus(); box.select();
-      $("copyNote").textContent = "Selected — press copy, then paste it into your family WhatsApp group.";
+      $("copyNote").textContent = "Selected — press copy, then paste it into your family group chat.";
     }
   };
   $("copyWarning").onclick = copy;
   $("shareWarning").onclick = async () => {
     const text = $("familyWarning").value;
     if(navigator.share){
-      try{ await navigator.share({title:"Na Scam? warning", text}); }
+      try{ await navigator.share({title:"Is It a Scam? warning", text}); }
       catch(e){ if(e.name !== "AbortError") copy(); }
     } else copy();
   };
@@ -2375,7 +2446,7 @@ else{
     <div class="row"><button type="button" id="demo">Run the demo scam</button>
     <a class="btn secondary" href="/">Check a message</a></div></div>`;
   $("demo").onclick = () => busy($("demo"), async () => {
-    try{ render(await runCheck(TRIES.scam, "WhatsApp")); }
+    try{ render(await runCheck(TRIES.scam, "SMS")); }
     catch(e){ $("content").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
   });
 }
@@ -2384,11 +2455,11 @@ footerBrain();
 
 HAGGLE_BODY = r"""
   <h1>Haggle with the suspicious seller</h1>
-  <p class="pitch">Last Price market module. Mama Last Price plays a
-     <strong>simulated</strong> suspicious seller — a phone at
-     ₦180,000. Haggle, then test her: ask for escrow, pay on delivery
-     or inspection.</p>
-  <p class="sub">How fast the price drops, whether she refuses a safe
+  <p class="pitch">Last Price market module. A
+     <strong>simulated</strong> marketplace seller is asking $450 for
+     a phone. Haggle, then test the seller: ask for escrow, pay on
+     delivery or inspection.</p>
+  <p class="sub">How fast the price drops, whether the seller refuses a safe
      payment, and any pressure tactics are computed as signals and
      combined with your message check to stamp the risk: SCAM MATCH,
      SUSPICIOUS or NO MATCH FOUND - STILL VERIFY.</p>
@@ -2397,18 +2468,18 @@ HAGGLE_BODY = r"""
   <div id="combinedChip"></div>
   <label for="haggleItem">What is the seller selling?</label>
   <select id="haggleItem">
-    <option value="phone">Phone — seller asks ₦180,000</option>
-    <option value="laptop">Laptop — seller asks ₦350,000</option>
+    <option value="phone">Phone — seller asks $450</option>
+    <option value="laptop">Laptop — seller asks $900</option>
   </select>
   <div class="row">
     <button type="button" id="haggleStart" class="secondary">Start haggling with the seller</button>
   </div>
   <div id="haggleBox" aria-live="polite"></div>
   <label for="haggleText">Your haggle
-    <span class="opt">(typed demo fallback — try an offer like 100k, or ask for escrow)</span></label>
+    <span class="opt">(typed demo fallback — try an offer like $300, or ask for escrow)</span></label>
   <div class="bubble">
     <textarea id="haggleText"
-      placeholder="e.g. Mama abeg, I be regular customer, other seller dey sell am cheaper — give me for 100k. And can we use escrow?"></textarea>
+      placeholder="e.g. Hi, I'm a regular customer and another seller has it cheaper — would you take $300? And can we use escrow?"></textarea>
   </div>
   <p class="count-note" id="haggleCount"></p>
   <div class="row">
@@ -2441,7 +2512,7 @@ function chip(){
   }
 }
 chip();
-function naira(n){ return "₦" + Number(n).toLocaleString("en-NG"); }
+function money(n){ return "$" + Number(n).toLocaleString("en-US"); }
 function showHaggle(r){
   haggleSession = r.session_id || haggleSession;
   store("haggle_session", haggleSession);
@@ -2454,10 +2525,10 @@ function showHaggle(r){
        <div><strong>${esc(s.label)}</strong>${s.triggered ? " (+"+s.points+")" : ""}
        <small>${esc(s.detail)}</small></div></div>`).join("");
   $("haggleBox").innerHTML = `<div class="flat-row">
-    <h3>${esc(r.seller || "Mama Last Price (simulated suspicious seller)")}</h3>
+    <h3>${esc(r.seller || "Marketplace seller (simulated suspicious seller)")}</h3>
     <p>“${esc(r.reply)}”</p>
-    <p><span class="seller-price" id="sellerPrice">${naira(r.previous_price ?? r.price)}</span>
-       <span class="match-note">asking ${naira(r.start_price)} · round ${r.round} · ${esc(r.status)}</span></p>
+    <p><span class="seller-price" id="sellerPrice">${money(r.previous_price ?? r.price)}</span>
+       <span class="match-note">asking ${money(r.start_price)} · round ${r.round} · ${esc(r.status)}</span></p>
     <p class="match-note">${esc(r.voice_label || "")}</p></div>`;
   animatePrice($("sellerPrice"), r.previous_price ?? r.price, r.price);
   $("haggleResult").innerHTML = `<div class="verdict ${verdict}">
@@ -2529,11 +2600,11 @@ EVIDENCE_BODY = r"""
   <label for="newScript">The scam script</label>
   <div class="bubble">
     <textarea id="newScript"
-      placeholder="e.g. Your parcel is held, pay the clearance fee by transfer today"></textarea>
+      placeholder="e.g. Your parcel is held, pay the $18 delivery fee through this link today"></textarea>
   </div>
   <p class="count-note" id="newScriptCount"></p>
   <label for="category">Scam category</label>
-  <input type="text" id="category" placeholder="e.g. Fake bank / transfer alert">
+  <input type="text" id="category" placeholder="e.g. Fake bank / payment alert">
   <div class="row">
     <button type="button" id="save" class="secondary">Add this script to memory</button>
   </div>
@@ -2656,38 +2727,38 @@ NOT_FOUND_BODY = r"""
 
 PAGES = {
     "check": {
-        "title": "Na Scam? — check a suspicious bank alert or WhatsApp message",
-        "description": "Paste a suspicious bank alert or WhatsApp message. "
-                       "Na Scam? matches it against known scam scripts in "
+        "title": "Is It a Scam? — check a suspicious bank alert or text message",
+        "description": "Paste a suspicious bank alert or text message. "
+                       "Is It a Scam? matches it against known scam scripts in "
                        "Pinecone and stamps it SCAM MATCH, SUSPICIOUS or "
                        "NO MATCH FOUND — still verify. It never declares "
                        "a message safe.",
         "body": CHECK_BODY, "js": CHECK_JS,
     },
     "forensics": {
-        "title": "Forensics — Na Scam?",
+        "title": "Forensics — Is It a Scam?",
         "description": "The evidence behind the stamp: the original scam "
                        "script matched, a diff of what the scammer changed, "
                        "and what they will likely ask next.",
         "body": FORENSICS_BODY, "js": FORENSICS_JS,
     },
     "haggle": {
-        "title": "Haggle with the suspicious seller — Na Scam?",
+        "title": "Haggle with the suspicious seller — Is It a Scam?",
         "description": "Last Price market module: haggle with a simulated "
                        "suspicious seller and watch how fast the price "
-                       "drops, whether she refuses escrow, and the pressure "
+                       "drops, whether they refuse escrow, and the pressure "
                        "tactics — combined into a risk stamp.",
         "body": HAGGLE_BODY, "js": HAGGLE_JS,
     },
     "warning": {
-        "title": "Warn your family — Na Scam?",
-        "description": "A forwardable family warning for the WhatsApp "
-                       "group, with links, account numbers and USSD codes "
+        "title": "Warn your family — Is It a Scam?",
+        "description": "A forwardable family warning for the group "
+                       "chat, with links, account numbers and codes "
                        "stripped out so the warning cannot spread the scam.",
         "body": WARNING_BODY, "js": WARNING_JS,
     },
     "evidence": {
-        "title": "Evidence & memory — Na Scam?",
+        "title": "Evidence & memory — Is It a Scam?",
         "description": "Which brain is actually running (Pinecone via the "
                        "Sprites gateway, or the labelled local fallback), "
                        "the last calls it made, and the scam scripts in "
@@ -2695,7 +2766,7 @@ PAGES = {
         "body": EVIDENCE_BODY, "js": EVIDENCE_JS,
     },
     "not_found": {
-        "title": "404 — no match found · Na Scam?",
+        "title": "404 — no match found · Is It a Scam?",
         "description": "That page is not in memory. Check a suspicious "
                        "message instead.",
         "body": NOT_FOUND_BODY, "js": "footerBrain();",
@@ -2733,7 +2804,7 @@ def render_page(key):
 <link rel="icon" type="image/png" href="/logo.png">
 <link rel="apple-touch-icon" href="/logo.png">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Na Scam?">
+<meta property="og:site_name" content="Is It a Scam?">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{desc}">
 <meta property="og:image" content="/logo.png">
@@ -2748,9 +2819,9 @@ def render_page(key):
   <div class="navwrap">
     <a class="brand" href="/">
       <img src="/logo.png" alt="" width="34" height="34">
-      <span>Na Scam?<small>fake-alert forensics · never a safe verdict</small></span>
+      <span>Is It a Scam?<small>fake-alert forensics · never a safe verdict</small></span>
     </a>
-    <nav aria-label="Na Scam? pages">{nav}</nav>
+    <nav aria-label="Is It a Scam? pages">{nav}</nav>
   </div>
 </header>
 <main>
@@ -2774,7 +2845,7 @@ def render_page(key):
 </html>
 """
 class Handler(BaseHTTPRequestHandler):
-    server_version = "NaScam/1.0"
+    server_version = "IsItAScam/1.0"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):  # keep Sprite logs readable
@@ -2873,7 +2944,7 @@ class Handler(BaseHTTPRequestHandler):
                        "text/plain; charset=utf-8", head=head,
                        cache="public, max-age=86400")
         elif path == "/api/health":
-            self._json({"ok": True, "app": "na-scam",
+            self._json({"ok": True, "app": "is-it-a-scam",
                         "mode": "pinecone" if pinecone_configured()
                         else "local-demo-seed",
                         "scripts": len(list_scripts()),
@@ -2952,7 +3023,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/seed":
                 self._body_json()
                 added = seed_demo()
-                self._json({"added": added, "scripts":
+                self._json({"added": added,
+                            "reseeded_ids": [d["id"]
+                                             for d in SEEDED_SCRIPTS],
+                            "scripts":
                             [public_script(i) for i in list_scripts()]})
             elif path == "/api/reset":
                 data = self._body_json()
@@ -3001,7 +3075,7 @@ def main():
               "(SEED_DEMO=0 to start empty)", flush=True)
     mode = "pinecone (Sprites gateway)" if pinecone_configured() \
         else "LOCAL DEMO-SEED fallback (no PINECONE_CONNECTION_ID)"
-    print(f"Na Scam? on http://0.0.0.0:{PORT} — mode: {mode}", flush=True)
+    print(f"Is It a Scam? on http://0.0.0.0:{PORT} — mode: {mode}", flush=True)
     print(f"Data file: {DATA_FILE}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
