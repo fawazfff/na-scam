@@ -24,28 +24,26 @@ index keeps that earlier working name too, scam scripts live in their
 own `scam-scripts` namespace). **Rename the folder to `is-it-a-scam`
 when creating the repo.**
 
-## Design reference
+## Design
 
-The UI copies this Pinterest reference — "Modern warning pop up with
-flat design": https://ro.pinterest.com/pin/6192518226267063/
+A scam forensics lab / evidence board. The home screen leads with
+the problem ("Your mum just got a fake bank alert. She's about to
+send the money."), the paste box as Exhibit A, and an already
+analysed example pinned beside it: monospace SMS transcript with
+marker highlights on what the scammer added or swapped, a rotated
+SCAM MATCH rubber stamp, the matched script family, and the
+predicted next ask — with a one-tap button to run that example
+through the lab yourself.
 
-What was copied, recreated in CSS only (no assets taken from the pin):
-
-- The muted flat backdrop with one centered white alert card on it.
-- The large flat warning triangle with an exclamation mark at the
-  top of the card, a bold verdict headline under it, a short grey
-  explanation, and one strong red action button.
-- Flat shadows and rounded card corners throughout; no gradients.
-
-Adapted to this app: the paste box at the top is a phone message
-bubble (white, rounded, small tail); the verdict itself is the
-warning pop-up card (SCAM MATCH in red, SUSPICIOUS in amber,
-NO MATCH FOUND in neutral grey with a "?" — never a safe verdict);
-the three verdicts are explained as flat rows with small triangles;
-the forensics diff sits in flat white rows under the pop-up card;
-and the family warning is a share card with the warning in a pale
-message bubble and one strong **Copy family warning** button.
-Phone-first, single column.
+Everything sits on a dark evidence board: newsprint case-file
+cards with pins and tape, red string, serif headlines, monospace
+transcripts and labels, hard offset shadows, and stamped buttons
+with real press feedback. Checking shows scanning steps ticking
+off while Pinecone matches (read the message, match against known
+scripts, check red flags, diff against the original). Verdicts are
+rubber stamps — SCAM MATCH in red, SUSPICIOUS in amber, NO MATCH
+FOUND in neutral, never a safe verdict. Phone-first; the two
+exhibits stack, paste box and stamp button on the first screen.
 
 ## The website — five pages
 

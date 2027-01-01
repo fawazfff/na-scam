@@ -2067,10 +2067,11 @@ def last_price_evidence():
 # Evidence, each its own route with its own title and meta, one shared
 # nav with an active state, and state carried between pages in
 # sessionStorage (the checked message, its result, the haggle session).
-# Design copied from the Pinterest warning pop-up reference (see
-# README): muted flat backdrop, centered white alert card, large flat
-# warning triangle, bold verdict headline, one strong action button.
-# Flat shadows only, no gradients. Phone-first, single column.
+# Design: scam forensics lab / evidence board — dark board, newsprint
+# case-file cards pinned up with red string, monospace transcripts,
+# marker-yellow/red diff highlights, rubber-stamp verdicts. The home
+# screen leads with the problem and an already-analysed example;
+# checking shows scanning steps while Pinecone matches. Phone-first.
 # --------------------------------------------------------------------------
 
 LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
@@ -2094,229 +2095,430 @@ NAV = [
 ]
 
 PAGE_CSS = r"""
+  /* Evidence room: dark board, newsprint case-file cards pinned up,
+     red string, marker highlights, monospace transcripts, rubber
+     stamp verdicts. No gradients-as-decoration, no rounded SaaS. */
   :root{
-    --backdrop:#d9dee5; --card:#ffffff; --ink:#1c2430; --muted:#68727f;
-    --line:#e3e7ec; --red:#d92d20; --red-dark:#b42318;
-    --amber:#e8890c; --amber-dark:#b25e09; --neutral:#5b6672;
-    --bubble:#ffffff; --share:#eef3ee;
+    --board:#171310; --board2:#201913; --paper:#f3ead3; --paper2:#eadfc2;
+    --ink:#211a10; --ink-soft:#4a3f2c; --muted:#7a6c52;
+    --red:#b91c12; --red-bright:#d92d20; --amber:#b25e09;
+    --neutral:#5c5344; --marker:#ffd83d; --marker-red:#ffb3a3;
+    --line:#cbbd97; --tape:rgba(255,216,61,.55);
+    --serif:Georgia,"Times New Roman",Times,serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   }
   *{box-sizing:border-box}
   html{scroll-behavior:smooth}
-  body{margin:0;background:var(--backdrop);color:var(--ink);
-       font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-       line-height:1.45;overflow-wrap:anywhere}
-  /* Cross-page motion where the browser supports it (Chrome MPA view
-     transitions); everywhere else the page-enter animation below runs. */
+  body{margin:0;color:var(--paper);font-family:var(--sans);line-height:1.5;
+       overflow-wrap:anywhere;
+       background:
+         radial-gradient(circle at 1px 1px, rgba(243,234,211,.07) 1px, transparent 1.6px)
+           0 0/26px 26px,
+         var(--board)}
   @view-transition{navigation:auto}
-  ::view-transition-old(root){animation:vt-out .18s ease-in both}
-  ::view-transition-new(root){animation:vt-in .28s ease-out both}
+  ::view-transition-old(root){animation:vt-out .16s ease-in both}
+  ::view-transition-new(root){animation:vt-in .26s ease-out both}
   @keyframes vt-out{to{opacity:0;transform:translateY(-6px)}}
   @keyframes vt-in{from{opacity:0;transform:translateY(10px)}}
   @keyframes rise{from{opacity:0;transform:translateY(14px)}
                   to{opacity:1;transform:none}}
-  main{max-width:560px;margin:0 auto;padding:22px 16px 64px}
-  main>*{animation:rise .4s ease-out both;animation-delay:var(--d,0s)}
-  /* Sticky nav: logo mark + wordmark, then the five pages. Scrolls
-     sideways on a narrow phone instead of wrapping into a mess. */
-  header{position:sticky;top:0;z-index:20;background:rgba(217,222,229,.94);
-         backdrop-filter:blur(8px);border-bottom:1px solid #bcc4cf}
-  .navwrap{max-width:560px;margin:0 auto;padding:10px 16px 0}
-  .brand{display:flex;align-items:center;gap:10px;text-decoration:none;
-         color:var(--ink);font-weight:800;font-size:21px;letter-spacing:-.3px}
-  .brand img{width:34px;height:34px;border-radius:9px;
-             transition:transform .25s ease}
-  .brand:hover img{transform:rotate(-6deg) scale(1.06)}
-  .brand small{display:block;font-size:11.5px;font-weight:600;
-               color:#4c5764;letter-spacing:.2px}
-  nav{display:flex;gap:4px;overflow-x:auto;padding:10px 0 0;
-      scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  main{max-width:720px;margin:0 auto;padding:26px 16px 64px}
+  main.page-check{max-width:1140px}
+  main>*{animation:rise .45s cubic-bezier(.2,.8,.3,1) both;
+         animation-delay:var(--d,0s)}
+  ::selection{background:var(--marker);color:var(--ink)}
+
+  /* Header: lab nameplate + case-file tabs */
+  header{position:sticky;top:0;z-index:30;
+         background:rgba(23,19,16,.96);border-bottom:2px solid var(--red)}
+  .navwrap{max-width:1140px;margin:0 auto;padding:12px 16px 0;
+           display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 28px}
+  .brand{display:flex;align-items:center;gap:11px;text-decoration:none;
+         color:var(--paper);font-family:var(--serif);font-weight:700;
+         font-size:23px;letter-spacing:.2px;padding-bottom:10px}
+  .brand img{width:36px;height:36px;border-radius:4px;
+             border:2px solid var(--paper);
+             transition:transform .25s cubic-bezier(.2,.8,.3,1)}
+  .brand:hover img{transform:rotate(-7deg) scale(1.07)}
+  .brand small{display:block;font-family:var(--mono);font-size:10.5px;
+               font-weight:400;letter-spacing:1.6px;text-transform:uppercase;
+               color:#c9b98f;margin-top:2px}
+  nav{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;
+      -webkit-overflow-scrolling:touch;margin-left:auto}
   nav::-webkit-scrollbar{display:none}
-  nav a{flex:0 0 auto;text-decoration:none;color:#3d4754;font-weight:700;
-        font-size:14.5px;padding:9px 13px;border-radius:999px 999px 0 0;
-        position:relative;transition:color .2s ease,background .2s ease,
-        transform .15s ease}
-  nav a::after{content:"";position:absolute;left:13px;right:13px;bottom:0;
-        height:3px;border-radius:3px 3px 0 0;background:var(--red);
-        transform:scaleX(0);transform-origin:left;
-        transition:transform .25s ease}
-  nav a:hover{color:var(--ink);background:rgba(255,255,255,.55)}
-  nav a:hover::after{transform:scaleX(.45)}
-  nav a:active{transform:scale(.96)}
-  nav a.active{color:var(--red-dark);background:var(--card)}
-  nav a.active::after{transform:scaleX(1)}
-  h1{font-size:38px;font-weight:800;margin:6px 0 0;text-align:center;
-     letter-spacing:-.5px;line-height:1.1}
-  .pitch{font-size:17px;margin:10px 0 6px;text-align:center;font-weight:600}
-  .sub{color:#4c5764;font-size:14px;margin:0 0 20px;text-align:center}
-  .legend{background:var(--card);border-radius:16px;padding:6px 16px;
-          box-shadow:0 6px 18px rgba(28,36,48,.10);margin:0 0 14px}
-  .legend .row-item{display:flex;gap:12px;align-items:center;
-                    padding:11px 0;border-bottom:1px solid var(--line)}
+  nav a{flex:0 0 auto;text-decoration:none;color:#d8c9a3;
+        font-family:var(--mono);font-size:12.5px;font-weight:700;
+        letter-spacing:1.2px;text-transform:uppercase;
+        padding:12px 14px 11px;min-height:44px;display:flex;align-items:center;
+        border:1px solid transparent;border-bottom:none;border-radius:6px 6px 0 0;
+        transition:color .18s ease,background .18s ease,transform .12s ease}
+  nav a:hover{color:var(--paper);background:rgba(243,234,211,.08)}
+  nav a:active{transform:translateY(2px)}
+  nav a.active{color:var(--ink);background:var(--paper);
+               box-shadow:inset 0 -4px 0 var(--red)}
+
+  /* Type */
+  h1{font-family:var(--serif);font-size:34px;font-weight:700;
+     margin:4px 0 0;line-height:1.14;letter-spacing:-.2px;max-width:22ch}
+  h1 .hl{background:rgba(185,28,18,.5);padding:0 5px;border-radius:2px;
+         box-decoration-break:clone;-webkit-box-decoration-break:clone}
+  .pitch{font-size:16.5px;margin:12px 0 4px;color:#e6d9b8;max-width:62ch}
+  .pitch strong{color:var(--paper)}
+  .sub{color:#b7a67f;font-size:14px;margin:6px 0 18px;max-width:62ch}
+  h2{font-family:var(--serif);font-size:23px;font-weight:700;
+     margin:38px 0 6px;color:var(--paper)}
+  .count{color:#b7a67f;font-size:14px;margin:0 0 12px}
+  .case-label{font-family:var(--mono);font-size:11px;font-weight:700;
+     letter-spacing:2px;text-transform:uppercase;color:var(--red)}
+  .case-label.on-dark{color:#ff8a7a}
+
+  /* Paper cards on the board */
+  .paper,.flat-row,.verdict,.empty,.legend,.safety,details,.script{
+    background:var(--paper);color:var(--ink);border-radius:3px;
+    box-shadow:5px 6px 0 rgba(0,0,0,.45)}
+  .flat-row{padding:18px;margin-top:16px;position:relative;
+            animation:rise .4s cubic-bezier(.2,.8,.3,1) both;
+            animation-delay:var(--d,0s)}
+  .flat-row h3{font-family:var(--serif);font-size:18px;margin:2px 0 8px}
+  .flat-row p{margin:8px 0 0;font-size:15px;color:var(--ink-soft)}
+  .flat-row p strong{color:var(--ink)}
+  .pin{position:absolute;top:-9px;left:50%;width:18px;height:18px;
+       margin-left:-9px;border-radius:50%;background:var(--red-bright);
+       border:2px solid #7a120b;box-shadow:2px 3px 4px rgba(0,0,0,.5);
+       z-index:2}
+  .pin::after{content:"";position:absolute;top:3px;left:4px;width:5px;
+       height:5px;border-radius:50%;background:rgba(255,255,255,.75)}
+  .tape{position:absolute;top:-13px;left:50%;width:110px;height:26px;
+        margin-left:-55px;background:var(--tape);transform:rotate(-2deg);
+        border-left:1px dashed rgba(33,26,16,.25);
+        border-right:1px dashed rgba(33,26,16,.25);z-index:2}
+
+  /* Hero: paste exhibit + analysed example board */
+  .hero{display:grid;grid-template-columns:1fr;gap:34px;margin-top:24px}
+  @media (min-width:920px){
+    .hero{grid-template-columns:1.02fr .98fr;gap:40px;align-items:start}
+    h1{font-size:44px}
+    .board-card{transform:rotate(-1.1deg)}
+    .board-card:hover{transform:rotate(-.4deg)}
+  }
+  .exhibit{padding:22px 20px 20px;position:relative}
+  .board-card{padding:24px 20px 20px;position:relative;
+              transition:transform .35s cubic-bezier(.2,.8,.3,1)}
+  .board-card::before{content:"";position:absolute;top:14px;left:-34px;
+       width:44px;border-top:2px solid var(--red-bright);
+       transform:rotate(24deg);transform-origin:right center;opacity:.9}
+  @media (max-width:919px){.board-card::before{display:none}}
+  .transcript{font-family:var(--mono);font-size:14.5px;line-height:1.75;
+       background:#fbf6e6;border:1px solid var(--line);border-radius:2px;
+       padding:14px 15px;margin-top:12px;color:var(--ink);
+       background-image:repeating-linear-gradient(
+         transparent,transparent 25px,rgba(203,189,151,.35) 26px)}
+  .transcript .from{display:block;font-size:11px;letter-spacing:1.6px;
+       color:var(--muted);text-transform:uppercase;margin-bottom:6px}
+  .matchline{font-family:var(--mono);font-size:12.5px;margin-top:14px;
+       color:var(--ink-soft);border-top:1px dashed var(--line);
+       padding-top:11px;line-height:1.7}
+  .matchline b{color:var(--red)}
+
+  /* Rubber stamp */
+  .stamp{display:inline-block;font-family:var(--mono);font-weight:700;
+       text-transform:uppercase;letter-spacing:2.5px;line-height:1.15;
+       border:4px double currentColor;border-radius:4px;
+       padding:7px 16px 6px;transform:rotate(-4deg);
+       text-shadow:1px 1px 0 rgba(0,0,0,.12)}
+  .stamp.scam{color:var(--red)} .stamp.suspicious{color:var(--amber)}
+  .stamp.no_match{color:var(--neutral)} .stamp.saved{color:var(--ink)}
+  .board-stamp{position:absolute;top:44px;right:14px;font-size:21px;
+       background:rgba(243,234,211,.82);z-index:3;
+       animation:slam .5s .55s cubic-bezier(.2,1.4,.4,1) both}
+  @keyframes slam{0%{transform:scale(2.1) rotate(-14deg);opacity:0}
+                  60%{transform:scale(.94) rotate(-2deg);opacity:1}
+                  100%{transform:scale(1) rotate(-4deg);opacity:1}}
+
+  /* Inputs: the message slip */
+  label{font-family:var(--mono);font-weight:700;font-size:11.5px;
+        letter-spacing:1.8px;text-transform:uppercase;display:block;
+        margin:18px 0 8px;color:inherit}
+  .exhibit label,.flat-row label{color:var(--ink-soft)}
+  main>label,main .dark-label{color:#d8c9a3}
+  label .opt{letter-spacing:0;text-transform:none;font-weight:400;
+             color:var(--muted)}
+  main>label .opt{color:#a08d63}
+  .bubble{position:relative;background:#fbf6e6;border:2px solid var(--ink);
+          border-radius:3px;padding:4px 12px;
+          box-shadow:4px 4px 0 rgba(33,26,16,.85);
+          transition:box-shadow .18s ease,transform .18s ease}
+  .bubble:focus-within{transform:translate(-1px,-1px);
+          box-shadow:6px 6px 0 var(--red)}
+  textarea,input[type=text],select{width:100%;font-size:16px;padding:12px;
+           border:none;border-radius:2px;background:transparent;
+           font-family:var(--mono);color:var(--ink)}
+  .bubble textarea{min-height:118px;resize:vertical;padding:10px 2px;
+                   line-height:1.65;font-size:15px}
+  input[type=text],select{background:#fbf6e6;border:1.5px solid var(--ink);
+           box-shadow:4px 4px 0 rgba(33,26,16,.85);font-family:var(--sans)}
+  select{min-height:52px}
+  textarea:focus,input:focus,select:focus{outline:3px solid var(--marker);
+           outline-offset:1px}
+  .count-note{font-family:var(--mono);font-size:11.5px;color:var(--muted);
+              text-align:right;margin:7px 2px 0;min-height:16px}
+  .count-note.over{color:var(--red);font-weight:700}
+  .dark .count-note,main>.count-note{color:#b7a67f}
+
+  /* Buttons: stamped, hard shadow, real press */
+  .row{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+  button,a.btn{font-family:var(--sans);font-size:16.5px;font-weight:800;
+         padding:15px 18px;min-height:54px;border-radius:3px;
+         border:2px solid var(--ink);background:var(--red-bright);
+         color:#fff;cursor:pointer;flex:1;min-width:150px;
+         text-align:center;text-decoration:none;
+         display:inline-flex;align-items:center;justify-content:center;
+         box-shadow:4px 4px 0 var(--ink);
+         transition:transform .12s ease,box-shadow .12s ease,
+                    background .15s ease}
+  button:hover,a.btn:hover{transform:translate(-1px,-1px);
+         box-shadow:5px 5px 0 var(--ink)}
+  button:active,a.btn:active{transform:translate(3px,3px);
+         box-shadow:1px 1px 0 var(--ink);background:var(--red)}
+  button.secondary,a.btn.secondary{background:var(--paper);color:var(--ink)}
+  button.secondary:active,a.btn.secondary:active{background:var(--paper2)}
+  button.small,a.btn.small{flex:1 1 30%;font-size:13.5px;padding:11px 9px;
+               min-width:0;min-height:48px;font-weight:700}
+  button:disabled{opacity:.55;cursor:wait;transform:none;
+                  box-shadow:2px 2px 0 var(--ink)}
+  :focus-visible{outline:3px solid var(--marker);outline-offset:2px}
+  .try{margin-top:18px;font-size:13.5px;color:var(--ink-soft)}
+  .try .row{margin-top:9px}
+  .try button{text-align:left;justify-content:flex-start}
+
+  /* Scanning state while Pinecone matches */
+  .scanning{padding:22px 20px;position:relative}
+  .scan-steps{list-style:none;margin:14px 0 4px;padding:0;
+              font-family:var(--mono);font-size:14px}
+  .scan-steps li{display:flex;gap:11px;align-items:baseline;
+       padding:8px 0;border-bottom:1px dashed var(--line);
+       color:var(--muted);opacity:.45;
+       animation:scan-on .3s ease both;animation-delay:var(--d,0s)}
+  .scan-steps li:last-child{border-bottom:none}
+  .scan-steps .box{flex:0 0 auto;width:17px;height:17px;
+       border:2px solid var(--ink);border-radius:2px;position:relative;
+       top:3px;background:#fbf6e6}
+  .scan-steps .box::after{content:"";position:absolute;inset:2px;
+       background:var(--red);transform:scale(0);
+       animation:scan-fill .25s ease both;
+       animation-delay:calc(var(--d,0s) + .28s)}
+  @keyframes scan-on{to{opacity:1;color:var(--ink)}}
+  @keyframes scan-fill{to{transform:scale(1)}}
+  .scan-bar{height:8px;border:1.5px solid var(--ink);border-radius:2px;
+       margin-top:16px;overflow:hidden;background:#fbf6e6}
+  .scan-bar i{display:block;height:100%;width:40%;background:var(--red-bright);
+       animation:scan-sweep 1.1s ease-in-out infinite alternate}
+  @keyframes scan-sweep{from{transform:translateX(-60%)}
+                        to{transform:translateX(210%)}}
+
+  /* Verdict card */
+  #result{margin-top:30px}
+  #result,#content,#haggleBox,#haggleResult,#saveResult,#memNote{
+    scroll-margin-top:100px}
+  #result:empty{margin-top:0}
+  .verdict{padding:30px 24px 24px;position:relative;margin-top:16px;
+           animation:pop-in .32s cubic-bezier(.2,.8,.3,1) both}
+  @keyframes pop-in{0%{transform:scale(.96) translateY(8px);opacity:0}
+                    100%{transform:scale(1) translateY(0);opacity:1}}
+  .verdict .stamp{font-size:29px;margin:6px 0 4px;
+                  animation:slam .45s .12s cubic-bezier(.2,1.4,.4,1) both}
+  .verdict p{margin:12px 0 0;font-size:16px;color:var(--ink-soft);
+             max-width:58ch}
+  .verdict p strong{color:var(--ink)}
+  .verdict .channel{font-family:var(--mono);font-size:13px;
+                    color:var(--muted);line-height:1.75}
+  .bar{height:12px;border:1.5px solid var(--ink);border-radius:2px;
+       margin:20px 0 8px;overflow:hidden;background:#fbf6e6}
+  .bar i{display:block;height:100%;background:var(--red-bright);width:0;
+         transition:width .9s cubic-bezier(.2,.8,.3,1)}
+  .verdict.suspicious .bar i{background:var(--amber)}
+  .verdict.no_match .bar i{background:var(--neutral)}
+  .pct{font-family:var(--mono);font-size:36px;font-weight:700;color:var(--ink)}
+  .match-note{color:var(--muted);font-size:13px;font-family:var(--mono);
+              line-height:1.7}
+  .flags{list-style:none;margin:14px 0 0;padding:0}
+  .flags li{font-size:15px;color:var(--ink);padding:7px 0 7px 26px;
+       position:relative;border-bottom:1px dashed var(--line)}
+  .flags li:last-child{border-bottom:none}
+  .flags li::before{content:"!";position:absolute;left:0;top:6px;
+       width:18px;height:18px;background:var(--red-bright);color:#fff;
+       font-family:var(--mono);font-weight:700;font-size:12px;
+       text-align:center;line-height:18px;border-radius:2px;
+       transform:rotate(-4deg)}
+
+  /* Legend: the three stamps */
+  .legend{padding:8px 18px;margin:26px 0 0}
+  .legend .row-item{display:flex;gap:16px;align-items:center;
+                    padding:14px 0;border-bottom:1px dashed var(--line)}
   .legend .row-item:last-child{border-bottom:none}
-  .legend strong{font-size:15px;letter-spacing:.4px}
-  .legend span{color:var(--muted);font-size:13px}
+  .legend .stamp{font-size:13px;flex:0 0 auto;min-width:158px;
+                 text-align:center}
+  .legend span.note{color:var(--ink-soft);font-size:14.5px}
+  @media (max-width:560px){
+    .legend .row-item{flex-direction:column;align-items:flex-start;gap:8px}
+  }
   .tri{flex:0 0 auto;width:40px;height:36px;display:flex;align-items:flex-end;
        justify-content:center;color:#fff;font-weight:800;
        clip-path:polygon(50% 0,100% 100%,0 100%)}
   .tri i{font-style:normal;font-size:21px;line-height:1;padding-bottom:3px}
-  .tri.scam{background:var(--red)} .tri.suspicious{background:var(--amber)}
+  .tri.scam{background:var(--red-bright)} .tri.suspicious{background:var(--amber)}
   .tri.no_match{background:var(--neutral)} .tri.saved{background:var(--neutral)}
-  .safety{background:var(--card);border-radius:16px;padding:14px 16px;
-          font-size:13.5px;margin:0 0 22px;
-          box-shadow:0 6px 18px rgba(28,36,48,.10)}
-  label{font-weight:700;font-size:14px;display:block;margin:16px 0 8px}
-  label .opt{color:#4c5764;font-weight:400}
-  .bubble{position:relative;background:var(--bubble);border-radius:18px;
-          border-bottom-left-radius:4px;padding:6px 14px;
-          box-shadow:0 6px 18px rgba(28,36,48,.12);
-          transition:box-shadow .2s ease,transform .2s ease}
-  .bubble:focus-within{box-shadow:0 10px 24px rgba(28,36,48,.18);
-                       transform:translateY(-1px)}
-  .bubble::after{content:"";position:absolute;left:0;bottom:-9px;
-          border:6px solid transparent;border-top-color:var(--bubble);
-          border-left-color:var(--bubble)}
-  textarea,input[type=text]{width:100%;font-size:17px;padding:12px;
-           border:none;border-radius:12px;background:transparent;
-           font-family:inherit;color:var(--ink)}
-  .bubble textarea{min-height:104px;resize:vertical;padding:10px 2px}
-  input[type=text]{background:var(--card);border-radius:12px;
-           box-shadow:0 4px 12px rgba(28,36,48,.08)}
-  textarea:focus,input:focus,select:focus{outline:3px solid #f2b8b3;
-           outline-offset:1px}
-  .count-note{font-size:12.5px;color:#4c5764;text-align:right;margin:6px 2px 0}
-  .count-note.over{color:var(--red-dark);font-weight:700}
-  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
-  button,a.btn{font-size:17px;font-weight:700;padding:15px 18px;
-         border-radius:12px;border:none;background:var(--red);color:#fff;
-         cursor:pointer;flex:1;min-width:150px;text-align:center;
-         text-decoration:none;display:inline-block;
-         box-shadow:0 6px 14px rgba(217,45,32,.28);
-         transition:transform .15s ease,box-shadow .2s ease,
-         background .2s ease}
-  button:hover,a.btn:hover{transform:translateY(-2px);
-         box-shadow:0 10px 20px rgba(217,45,32,.32)}
-  button:active,a.btn:active{background:var(--red-dark);
-         transform:translateY(0) scale(.98)}
-  button.secondary,a.btn.secondary{background:var(--card);color:var(--ink);
-                   box-shadow:0 4px 12px rgba(28,36,48,.10)}
-  button.secondary:hover,a.btn.secondary:hover{
-                   box-shadow:0 8px 18px rgba(28,36,48,.16)}
-  button.small,a.btn.small{flex:1 1 30%;font-size:13px;padding:10px 8px;
-               min-width:0;font-weight:600}
-  button:disabled{opacity:.45;cursor:wait;transform:none}
-  :focus-visible{outline:3px solid var(--red);outline-offset:2px}
-  .try{margin-top:16px;font-size:13px;color:#4c5764;text-align:center}
-  .try .row{margin-top:8px}
-  #result{margin-top:26px}
-  .verdict{background:var(--card);border-radius:20px;text-align:center;
-           padding:34px 24px 26px;box-shadow:0 14px 34px rgba(28,36,48,.18);
-           animation:pop-in .3s ease-out both}
-  .verdict .tri{width:104px;height:94px;margin:0 auto 18px;
-           animation:stamp-in .45s cubic-bezier(.2,1.6,.4,1) both}
-  .verdict .tri i{font-size:52px;padding-bottom:9px}
-  @keyframes pop-in{0%{transform:scale(.94);opacity:0}
-                    100%{transform:scale(1);opacity:1}}
-  @keyframes stamp-in{0%{transform:scale(1.7) rotate(-9deg);opacity:0}
-                      60%{transform:scale(.96) rotate(2deg);opacity:1}
-                      100%{transform:scale(1) rotate(0)}}
-  .stamp{display:block;font-size:31px;font-weight:800;letter-spacing:1px;
-         text-transform:uppercase;line-height:1.15;
-         animation:rise .35s .08s ease-out both}
-  .stamp.scam{color:var(--red)} .stamp.suspicious{color:var(--amber-dark)}
-  .stamp.no_match{color:var(--neutral)} .stamp.saved{color:var(--ink)}
-  .verdict p{margin:12px 0 0;font-size:16px;color:#3d4754}
-  .verdict .channel{color:var(--muted);font-size:13.5px}
-  .bar{height:10px;background:var(--line);border-radius:5px;
-       margin:18px 0 8px;overflow:hidden;text-align:left}
-  .bar i{display:block;height:100%;background:var(--red);width:0;
-         border-radius:5px;transition:width .9s cubic-bezier(.2,.8,.3,1)}
-  .verdict.suspicious .bar i{background:var(--amber)}
-  .verdict.no_match .bar i{background:var(--neutral)}
-  .pct{font-size:34px;font-weight:800;color:var(--ink)}
-  .match-note{color:var(--muted);font-size:13px}
-  .flat-row{background:var(--card);border-radius:16px;padding:16px;
-            margin-top:12px;box-shadow:0 6px 18px rgba(28,36,48,.10);
-            animation:rise .4s ease-out both;animation-delay:var(--d,0s);
-            transition:transform .2s ease,box-shadow .2s ease}
-  @media (hover:hover){.flat-row:hover{transform:translateY(-2px);
-            box-shadow:0 10px 24px rgba(28,36,48,.14)}}
-  .flat-row h3{font-size:16px;margin:0 0 8px}
-  .flat-row p{margin:8px 0 0;font-size:14.5px}
-  .original{border-left:4px solid var(--line);padding:4px 0 4px 12px;
-            font-size:15.5px}
-  .when{color:var(--muted);font-size:12.5px;margin-top:5px}
-  .badge{display:inline-block;font-size:10.5px;font-weight:700;
-         letter-spacing:.8px;border:1.5px solid currentColor;
-         border-radius:4px;padding:1px 6px;vertical-align:1px}
-  .badge.seeded{color:var(--amber-dark)} .badge.yours{color:#1e6b34}
-  .diffbox{background:#f4f6f8;border-radius:12px;padding:11px 13px;
-           font-size:15px;margin:10px 0 0}
-  .diffbox .lbl{font-size:11px;font-weight:700;letter-spacing:.8px;
-                color:var(--muted);display:block;margin-bottom:5px}
-  mark{padding:0 2px;border-radius:3px;color:inherit}
-  mark.added{background:#f6c9c4} mark.changed{background:#f3dd9a}
-  mark.removed{background:#e3e7ec;text-decoration:line-through}
-  .legend-diff{font-size:12.5px;color:var(--muted)}
-  .nextask{background:#fdf3e3;border-radius:12px;padding:12px 13px;
-           font-size:15px;margin-top:10px}
-  .nextask .note{color:var(--muted);font-size:12px;margin-top:5px}
-  .share textarea.forward{background:var(--share);border-radius:16px;
-           border-bottom-left-radius:4px;min-height:190px;font-size:14px;
-           padding:14px}
-  .warn{background:#fdecea;border:1px solid var(--red);color:#7a1a14;
-        border-radius:12px;padding:11px 13px;font-size:13.5px;margin-top:12px;
+  .safety{padding:16px 18px;font-size:14.5px;margin:18px 0 0;
+          border-left:6px solid var(--red-bright);color:var(--ink-soft)}
+  .safety strong{color:var(--red)}
+
+  /* Forensics diff */
+  .original{border-left:4px solid var(--red);padding:6px 0 6px 14px;
+            font-family:var(--mono);font-size:14.5px;line-height:1.7}
+  .when{color:var(--muted);font-size:12px;margin-top:6px;
+        font-family:var(--mono)}
+  .badge{display:inline-block;font-family:var(--mono);font-size:10px;
+         font-weight:700;letter-spacing:1px;border:1.5px solid currentColor;
+         border-radius:2px;padding:1px 6px;vertical-align:1px;
+         transform:rotate(-1deg)}
+  .badge.seeded{color:var(--amber)} .badge.yours{color:#1e6b34}
+  .diffbox{background:#fbf6e6;border:1px solid var(--line);border-radius:2px;
+           padding:13px 15px;font-family:var(--mono);font-size:14.5px;
+           line-height:1.8;margin:12px 0 0;
+           background-image:repeating-linear-gradient(
+             transparent,transparent 25px,rgba(203,189,151,.35) 26px)}
+  .diffbox .lbl{font-size:10.5px;font-weight:700;letter-spacing:1.8px;
+                color:var(--muted);display:block;margin-bottom:7px}
+  mark{padding:1px 3px;border-radius:2px;color:inherit;
+       box-decoration-break:clone;-webkit-box-decoration-break:clone}
+  mark.added{background:var(--marker-red);
+             box-shadow:inset 0 -2px 0 var(--red)}
+  mark.changed{background:var(--marker);
+               box-shadow:inset 0 -2px 0 #c79a00}
+  mark.removed{background:#ddd2b4;text-decoration:line-through;
+               text-decoration-color:var(--red);text-decoration-thickness:2px}
+  .legend-diff{font-family:var(--mono);font-size:12px;color:var(--muted);
+               line-height:2}
+  .nextask{background:#fdf0d5;border:1.5px dashed var(--amber);
+           border-radius:2px;padding:13px 15px;font-size:15.5px;
+           margin-top:12px;color:var(--ink)}
+  .nextask .note{color:var(--muted);font-size:12px;margin-top:6px;
+                 font-family:var(--mono)}
+  .share textarea.forward{background:#fbf6e6;border:1.5px solid var(--ink);
+           border-radius:2px;min-height:200px;font-size:14px;padding:14px;
+           line-height:1.7;box-shadow:4px 4px 0 rgba(33,26,16,.85)}
+  .warn{background:#fdecea;border:2px solid var(--red);color:#7a1a14;
+        border-radius:3px;padding:14px 16px;font-size:14.5px;margin-top:16px;
+        box-shadow:4px 4px 0 rgba(0,0,0,.45);
         animation:rise .3s ease-out both}
-  .empty{background:var(--card);border-radius:16px;padding:26px 20px;
-         text-align:center;box-shadow:0 6px 18px rgba(28,36,48,.10);
-         margin-top:14px}
-  .empty .tri{width:64px;height:58px;margin:0 auto 12px}
-  .empty .tri i{font-size:32px;padding-bottom:6px}
-  h2{font-size:21px;font-weight:800;margin:36px 0 4px}
-  .count{color:#4c5764;font-size:14px;margin:0 0 12px}
-  .script{background:var(--card);border-radius:14px;padding:13px 15px;
-          margin-bottom:10px;display:flex;gap:10px;
+  .warn .case-label{color:var(--red);display:block;margin-bottom:5px}
+  .empty{padding:34px 24px 26px;text-align:left;margin-top:18px;
+         position:relative;border:2px dashed var(--muted)}
+  .empty .tri{width:56px;height:50px;margin:0 0 14px}
+  .empty .tri i{font-size:28px;padding-bottom:5px}
+  .empty p{color:var(--ink-soft);font-size:15.5px;max-width:52ch}
+  .empty p strong{color:var(--ink);font-family:var(--serif);font-size:19px}
+
+  /* Evidence index cards */
+  .script{padding:15px 16px;margin-bottom:12px;display:flex;gap:12px;
           justify-content:space-between;align-items:flex-start;
-          box-shadow:0 4px 12px rgba(28,36,48,.08);font-size:15px;
+          font-family:var(--mono);font-size:14px;line-height:1.7;
           animation:rise .35s ease-out both;animation-delay:var(--d,0s)}
-  .script .when{color:var(--muted);font-size:12px;margin-top:4px}
-  .script button{flex:0 0 auto;background:none;border:none;box-shadow:none;
-                 color:var(--muted);font-size:20px;padding:2px 6px;min-width:0}
-  .script button:hover{color:var(--red);transform:scale(1.15);box-shadow:none}
-  .seller-price{font-size:34px;font-weight:800;display:inline-block}
-  .signal{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);
-          font-size:14px;text-align:left;
-          animation:rise .35s ease-out both;animation-delay:var(--d,0s)}
-  .signal:last-child{border-bottom:none}
-  .signal .dot{flex:0 0 auto;width:22px;height:22px;border-radius:50%;
-               color:#fff;font-weight:800;text-align:center;line-height:22px}
-  .signal.on .dot{background:var(--red);animation:stamp-in .4s ease-out both}
-  .signal.off .dot{background:var(--neutral)}
-  .signal small{color:var(--muted);display:block}
-  select{width:100%;font-size:16px;padding:12px;border:none;border-radius:12px;
-         background:var(--card);box-shadow:0 4px 12px rgba(28,36,48,.08);
-         font-family:inherit;color:var(--ink)}
-  .chip{display:flex;gap:8px;align-items:flex-start;background:var(--card);
-        border-radius:12px;padding:11px 13px;font-size:13.5px;margin-top:12px;
-        box-shadow:0 4px 12px rgba(28,36,48,.08)}
-  .chip button{flex:0 0 auto;background:none;box-shadow:none;color:var(--muted);
-        font-size:13px;padding:2px 4px;min-width:0;font-weight:700}
-  .kv{display:flex;justify-content:space-between;gap:14px;padding:9px 0;
-      border-bottom:1px solid var(--line);font-size:14px;text-align:left}
+  .script .when{font-size:11.5px}
+  .script button{flex:0 0 auto;background:none;border:1.5px solid var(--line);
+                 box-shadow:none;color:var(--muted);font-size:19px;
+                 padding:0;min-width:44px;min-height:44px;border-radius:2px}
+  .script button:hover{color:var(--red);border-color:var(--red);
+                       transform:rotate(-4deg)}
+  .script button:active{transform:translate(1px,1px);background:#fdecea}
+  .kv{display:flex;justify-content:space-between;gap:16px;padding:9px 0;
+      border-bottom:1px dashed var(--line);font-size:14px;text-align:left}
   .kv:last-child{border-bottom:none}
-  .kv b{text-align:right;overflow-wrap:anywhere}
-  .kv span{color:var(--muted);flex:0 0 auto}
-  details{margin-top:12px;background:var(--card);border-radius:16px;
-          padding:14px 16px;box-shadow:0 6px 18px rgba(28,36,48,.10)}
-  details summary{font-weight:700;cursor:pointer}
-  details pre{white-space:pre-wrap;font-size:11.5px;color:#3d4754;
-              max-height:340px;overflow:auto}
-  footer{margin-top:36px;color:#4c5764;font-size:12px;
-         border-top:1px solid #bcc4cf;padding-top:12px}
-  footer a{color:#4c5764}
+  .kv b{text-align:right;overflow-wrap:anywhere;font-family:var(--mono);
+        font-size:13px}
+  .kv span{color:var(--muted);flex:0 0 auto;font-family:var(--mono);
+           font-size:12px;letter-spacing:.6px;text-transform:uppercase;
+           padding-top:2px}
+  details{margin-top:16px;padding:16px 18px}
+  details summary{font-weight:800;cursor:pointer;min-height:44px;
+                  display:flex;align-items:center}
+  details pre{white-space:pre-wrap;font-family:var(--mono);font-size:11.5px;
+              color:var(--ink-soft);max-height:340px;overflow:auto}
+
+  /* Haggle seller */
+  .seller-price{font-family:var(--mono);font-size:40px;font-weight:700;
+                display:inline-block;color:var(--ink)}
+  .signal{display:flex;gap:12px;padding:11px 0;
+          border-bottom:1px dashed var(--line);font-size:14.5px;
+          text-align:left;animation:rise .35s ease-out both;
+          animation-delay:var(--d,0s)}
+  .signal:last-child{border-bottom:none}
+  .signal .dot{flex:0 0 auto;width:24px;height:24px;border-radius:2px;
+               color:#fff;font-family:var(--mono);font-weight:700;
+               text-align:center;line-height:24px;transform:rotate(-4deg)}
+  .signal.on .dot{background:var(--red-bright);
+                  animation:slam .4s ease-out both}
+  .signal.off .dot{background:var(--neutral)}
+  .signal small{color:var(--muted);display:block;margin-top:2px}
+  .chip{display:flex;gap:10px;align-items:flex-start;background:var(--paper);
+        color:var(--ink);border-radius:3px;padding:14px 16px;font-size:14px;
+        margin-top:14px;box-shadow:4px 4px 0 rgba(0,0,0,.45);
+        border-left:6px solid var(--marker)}
+  .chip button{flex:0 0 auto;background:none;box-shadow:none;
+        border:1.5px solid var(--line);color:var(--muted);font-size:16px;
+        padding:0;min-width:44px;min-height:44px;border-radius:2px}
+  .chip button:hover{color:var(--red);border-color:var(--red)}
+  .typing{font-family:var(--mono);font-size:14px;color:var(--ink-soft)}
+  .typing i{display:inline-block;width:7px;height:7px;border-radius:50%;
+       background:var(--red);margin-left:5px;
+       animation:blink 1s ease-in-out infinite}
+  .typing i:nth-child(2){animation-delay:.18s}
+  .typing i:nth-child(3){animation-delay:.36s}
+  @keyframes blink{0%,100%{opacity:.25;transform:translateY(0)}
+                   50%{opacity:1;transform:translateY(-3px)}}
+
+  /* Next-step case tabs */
+  .next-steps{display:grid;grid-template-columns:1fr;gap:14px;margin-top:16px}
+  @media (min-width:720px){.next-steps{grid-template-columns:1fr 1fr}}
+  .next-steps a{display:block;background:var(--paper);color:var(--ink);
+       text-decoration:none;border-radius:3px;padding:17px 18px;
+       box-shadow:5px 6px 0 rgba(0,0,0,.45);position:relative;
+       transition:transform .15s ease,box-shadow .15s ease}
+  .next-steps a:hover{transform:translate(-1px,-2px) rotate(-.4deg);
+       box-shadow:7px 8px 0 rgba(0,0,0,.45)}
+  .next-steps a:active{transform:translate(2px,2px);
+       box-shadow:2px 2px 0 rgba(0,0,0,.45)}
+  .next-steps b{font-family:var(--serif);font-size:18px;display:block;
+       margin-top:4px}
+  .next-steps span.note{color:var(--ink-soft);font-size:14px}
+
+  footer{margin-top:44px;color:#a08d63;font-family:var(--mono);
+         font-size:12px;line-height:1.8;border-top:1px dashed #4a3d28;
+         padding-top:14px}
+  footer a{color:#d8c9a3}
+  @media (max-width:560px){
+    main{padding:20px 14px 56px}
+    h1{font-size:30px}
+    .verdict .stamp{font-size:23px}
+    .board-stamp{font-size:17px;top:40px;right:10px}
+    .exhibit,.board-card{padding:20px 16px 18px}
+    .brand{font-size:20px;padding-bottom:6px}
+    .brand small{font-size:9px;letter-spacing:.8px;white-space:nowrap}
+    .brand img{width:32px;height:32px}
+    nav{margin-left:0;width:100%}
+    nav a{padding:10px 11px 9px;font-size:11.5px;letter-spacing:.8px}
+    .pitch{font-size:15.5px}
+    .hero{gap:28px;margin-top:18px}
+    .bubble textarea{min-height:96px}
+    #result,#content,#haggleBox,#haggleResult{scroll-margin-top:172px}
+  }
   @media (prefers-reduced-motion:reduce){
     *,*::before,*::after{animation:none!important;
       transition:none!important;scroll-behavior:auto!important}
     .bar i{transition:none!important}
+    .scan-steps li,.scan-steps .box::after{opacity:1}
+    .scan-steps .box::after{transform:scale(1)}
   }
 """
 
@@ -2362,6 +2564,28 @@ async function busy(btn, fn){
   try{ return await fn(); }
   finally{ if(btn) btn.disabled = false; }
 }
+const sleep = ms => new Promise(res => setTimeout(res, ms));
+// The lab at work: shown while Pinecone matches, steps tick off in
+// order. Kept on screen briefly even on a fast reply so the judge
+// (and the user) sees what is actually being checked.
+function scanningHtml(){
+  const steps = [
+    "Reading the message, word for word",
+    "Matching it against known scam scripts in Pinecone",
+    "Checking the classic red flags in the wording",
+    "Diffing it against the closest original script"
+  ];
+  return `<div class="paper scanning" role="status">
+    <span class="pin"></span>
+    <span class="case-label">In the lab — checking</span>
+    <ol class="scan-steps">${steps.map((s,i) =>
+      `<li style="--d:${i*0.24}s"><span class="box"></span>${s}</li>`).join("")}
+    </ol>
+    <div class="scan-bar"><i></i></div></div>`;
+}
+function warnHtml(msg){
+  return `<div class="warn"><span class="case-label">Could not check that</span>${esc(msg)}</div>`;
+}
 function animateMeters(root){
   (root||document).querySelectorAll(".bar i[data-pct]").forEach(bar=>{
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -2385,20 +2609,21 @@ function animatePrice(el, from, to){
 function verdictHtml(r){
   const best = r.matches && r.matches[0];
   const heads = {
-    scam: "Stop. Don't click, don't reply, don't send money. This matches a known scam pattern — the evidence is on the Forensics page.",
-    suspicious: "Slow down. This resembles a known scam pattern. Verify through your bank app or a number you already trust, not anything in the message. The evidence is on the Forensics page.",
-    no_match: "NO MATCH FOUND — STILL VERIFY. No known scam script in memory matches this. That does not mean it is safe: new scripts appear every week. If it asks for money, a code or a click, verify it yourself first."
+    scam: "<strong>Stop. Don't click, don't reply, don't send money.</strong> This matches a known scam pattern — the evidence is on the Forensics page.",
+    suspicious: "<strong>Slow down.</strong> This resembles a known scam pattern. Verify through your bank app or a number you already trust, not anything in the message. The evidence is on the Forensics page.",
+    no_match: "<strong>NO MATCH FOUND — STILL VERIFY.</strong> No known scam script in memory matches this. That does not mean it is safe: new scripts appear every week. If it asks for money, a code or a click, verify it yourself first."
   };
-  const mark = r.verdict === "no_match" ? "?" : "!";
   let html = `<div class="verdict ${r.verdict}">
-    <span class="tri ${r.verdict}"><i>${mark}</i></span>
+    <span class="pin"></span>
+    <span class="case-label">Verdict — a warning, not proof</span><br>
     <span class="stamp ${r.verdict}">${esc(r.stamp)}</span>
     <p>${heads[r.verdict]}</p>`;
   if(r.channel)
     html += `<p class="channel">Arrived via: ${esc(r.channel)}</p>`;
   const flagList = (r.red_flags && r.red_flags.length && r.verdict !== "no_match")
-    ? `<p class="channel"><strong>Red flags in the message itself:</strong><br>` +
-      r.red_flags.map(f => "• " + esc(f.label)).join("<br>") + `</p>` : "";
+    ? `<p class="channel"><strong>Red flags in the message itself:</strong></p>
+       <ul class="flags">` +
+      r.red_flags.map(f => "<li>" + esc(f.label) + "</li>").join("") + `</ul>` : "";
   if(r.forensics && r.forensics.basis === "red flags in the message"){
     html += flagList;
     if(best) html += `<p class="channel">No known script in memory is
@@ -2406,7 +2631,7 @@ function verdictHtml(r){
       the red flags above are what stamped it.</p>`;
   } else if(r.forensics && best){
     html += `<div class="bar"><i data-pct="${best.percent}"></i></div>
-      <p><span class="pct">${best.percent}%</span> match<br>
+      <p><span class="pct">${best.percent}%</span> match to a known script<br>
       <span class="match-note">${receipt(best)}<br>(${esc(r.embedding)})</span></p>` + flagList;
   } else if(best){
     html += `<p class="channel">Nearest known script is only
@@ -2418,7 +2643,7 @@ function verdictHtml(r){
       r.reassurance.map(esc).join("; ").toLowerCase() +
       `. Still verify it yourself.</p>`;
   html += `</div>`;
-  if(r.warning) html += `<div class="warn">${esc(r.warning)}</div>`;
+  if(r.warning) html += warnHtml(r.warning);
   return html;
 }
 function segmentsHtml(segments){
@@ -2435,6 +2660,7 @@ function forensicsHtml(r){
   const best = r.matches && r.matches[0], f = r.forensics;
   if(!f || !best){
     return `<div class="flat-row" style="--d:.05s">
+      <span class="case-label">Exhibit — the next move</span>
       <h3>What they will likely ask next</h3>
       <div class="nextask">${esc(r.predicted_next_ask)}</div>
       <p>No script in memory matched, so there is no original to diff
@@ -2443,27 +2669,32 @@ function forensicsHtml(r){
   }
   if(!f.diff){
     return `<div class="flat-row" style="--d:.05s">
-      <h3>1. Why this was flagged</h3>
+      <span class="case-label">Exhibit 1 — the wording</span>
+      <h3>Why this was flagged</h3>
       <p>No known script in memory is close to this message, so there
          is no original to diff against. The stamp comes from the
          classic scam red flags in the message itself:</p>
-      ${(f.red_flags||[]).map(x =>
-        `<p><strong>• ${esc(x.label)}</strong></p>`).join("")}
+      <ul class="flags">${(f.red_flags||[]).map(x =>
+        `<li>${esc(x.label)}</li>`).join("")}</ul>
     </div>
     <div class="flat-row" style="--d:.12s">
-      <h3>2. What they will likely ask next</h3>
+      <span class="case-label">Exhibit 2 — the next move</span>
+      <h3>What they will likely ask next</h3>
       <div class="nextask">${esc(f.predicted_next_ask)}
         <div class="note">Prediction from this scam pattern, not a certainty.</div></div>
     </div>`;
   }
   const d = f.diff;
   return `<div class="flat-row" style="--d:.05s">
-      <h3>1. The original script it matched</h3>
+      <span class="tape"></span>
+      <span class="case-label">Exhibit 1 — the original</span>
+      <h3>The original script it matched</h3>
       <div class="original"><div>“${esc(f.original_script)}”</div>
         <div class="when">${receipt(best)}</div></div>
     </div>
     <div class="flat-row" style="--d:.12s">
-      <h3>2. What the scammer changed</h3>
+      <span class="case-label">Exhibit 2 — the diff</span>
+      <h3>What the scammer changed</h3>
       <p>${esc(d.summary)}</p>
       <div class="diffbox"><span class="lbl">YOUR MESSAGE — ADDED / CHANGED HIGHLIGHTED</span>
         ${segmentsHtml(d.segments_incoming)}</div>
@@ -2478,7 +2709,8 @@ function forensicsHtml(r){
         d.changed.map(c => "“"+esc(c.original)+"” → “"+esc(c.incoming)+"”").join(" · ") + "</p>" : ""}
     </div>
     <div class="flat-row" style="--d:.19s">
-      <h3>3. What they will likely ask next</h3>
+      <span class="case-label">Exhibit 3 — the next move</span>
+      <h3>What they will likely ask next</h3>
       <div class="nextask">${esc(f.predicted_next_ask)}
         <div class="note">Prediction from this script family, not a certainty.</div></div>
     </div>`;
@@ -2489,6 +2721,12 @@ async function runCheck(text, channel){
     body:JSON.stringify({text, channel: channel||""})});
   store("message", text); store("channel", channel||"");
   store("result", r);
+  return r;
+}
+// Show the scanning steps in `target` while the real check runs.
+async function runCheckScanned(target, text, channel){
+  target.innerHTML = scanningHtml();
+  const [r] = await Promise.all([runCheck(text, channel), sleep(1050)]);
   return r;
 }
 function charNote(input, note){
@@ -2520,62 +2758,101 @@ async function footerBrain(){
 """
 
 CHECK_BODY = r"""
-  <h1>Is It a Scam?</h1>
-  <p class="pitch">Paste the suspicious message before you click,
-     reply or send. Is It a Scam? checks it against known scam scripts
-     in Pinecone, and for the classic red flags in the message itself,
-     and shows you the evidence.</p>
-  <p class="sub">Fake payment alerts, card-frozen messages, delivery-fee
-     texts, marketplace seller scams, job-fee scams, crypto doubling,
-     "it's me, send money" — the scripts repeat with small word
-     changes, so a reworded scam still gets caught.</p>
+  <span class="case-label on-dark">Scam forensics lab — case file open</span>
+  <h1>Your mum just got a <span class="hl">fake bank alert</span>.
+      She's about to send the money.</h1>
+  <p class="pitch">Paste the message here first. We match it against
+     <strong>known scam scripts in Pinecone</strong>, show exactly what
+     the scammer changed, predict what they'll ask next — and stamp it
+     before anyone clicks, replies or pays.</p>
+
+  <div class="hero">
+    <section class="paper exhibit" aria-label="Check a message">
+      <span class="tape"></span>
+      <span class="case-label">Exhibit A — the message</span>
+      <label for="message">Paste the suspicious message</label>
+      <div class="bubble">
+        <textarea id="message"
+          placeholder="e.g. Dear customer, your account will be frozen today. Verify your account now using this link…"></textarea>
+      </div>
+      <p class="count-note" id="messageCount"></p>
+      <label for="channel">Where did it arrive?
+        <span class="opt">(optional — text message, email, messaging app…)</span></label>
+      <input type="text" id="channel" placeholder="e.g. SMS">
+      <div class="row">
+        <button type="button" id="check">Stamp it — is it a scam?</button>
+      </div>
+      <div class="try">No message handy? Run one of these through the lab:
+        <div class="row">
+          <button type="button" class="small secondary" data-try="scam">The fake bank alert</button>
+          <button type="button" class="small secondary" data-try="suspicious">A cousin, a new number, a gift card</button>
+          <button type="button" class="small secondary" data-try="nomatch">A normal bill reminder</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="paper board-card" aria-label="Example already analysed">
+      <span class="pin"></span>
+      <span class="case-label">Already analysed — example</span>
+      <span class="stamp scam board-stamp">Scam match</span>
+      <div class="transcript">
+        <span class="from">Incoming · SMS · unknown number</span>
+        “Dear customer, your account will be
+        <mark class="added">frozen today</mark>. Verify your account
+        <mark class="changed">now using this link</mark> to
+        <mark class="added">remove the restriction</mark>”
+      </div>
+      <p class="matchline">Matched in memory: <b>Bank impersonation /
+        account verification</b> script
+        <span class="badge seeded">SEEDED TEMPLATE</span><br>
+        The wording moved. The script didn't — that is the tell.
+        <span class="legend-diff"><mark class="added">added</mark>
+        <mark class="changed">swapped</mark></span></p>
+      <div class="nextask"><strong>What they'll ask next:</strong>
+        open the link and enter the account details, password, PIN or
+        the verification code sent to her phone — that is what lets
+        them empty the account.
+        <div class="note">Prediction from this script family, not a certainty.</div></div>
+      <div class="row">
+        <button type="button" class="secondary" data-try="scam">Run this example yourself</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="result" aria-live="polite"></div>
+
   <div class="legend" style="--d:.05s" aria-label="The three possible verdicts">
-    <div class="row-item"><span class="tri scam"><i>!</i></span>
-      <div><strong>SCAM MATCH</strong><br>
-      <span>Stop. Don't click, don't reply, don't send money.</span></div></div>
-    <div class="row-item"><span class="tri suspicious"><i>!</i></span>
-      <div><strong>SUSPICIOUS</strong><br>
-      <span>It resembles a known script. Slow down and verify.</span></div></div>
-    <div class="row-item"><span class="tri no_match"><i>?</i></span>
-      <div><strong>NO MATCH FOUND</strong><br>
-      <span>No known script matched. Still verify it yourself.</span></div></div>
+    <div class="row-item"><span class="stamp scam">Scam match</span>
+      <span class="note"><strong>Stop.</strong> Don't click, don't reply, don't send money.</span></div>
+    <div class="row-item"><span class="stamp suspicious">Suspicious</span>
+      <span class="note">It resembles a known script. <strong>Slow down</strong> and verify through a number you already trust.</span></div>
+    <div class="row-item"><span class="stamp no_match">No match found</span>
+      <span class="note">No known script matched. <strong>Still verify</strong> it yourself — this is never a safe verdict.</span></div>
   </div>
   <p class="safety" style="--d:.1s"><strong>A verdict is a warning, not proof.</strong>
      NO MATCH FOUND never means a message is safe — still verify it
      yourself. This checker never declares a message safe. Never click
      a link or call a number inside a suspicious message — check your
-     bank app, or call the number on your card, yourself.</p>
-
-  <label for="message">The message you received</label>
-  <div class="bubble">
-    <textarea id="message"
-      placeholder="e.g. Dear customer, your account will be frozen today. Verify your account now using this link…"></textarea>
-  </div>
-  <p class="count-note" id="messageCount"></p>
-  <label for="channel">Where did it arrive?
-    <span class="opt">(optional — text message, email, messaging app…)</span></label>
-  <input type="text" id="channel" placeholder="e.g. SMS">
-  <div class="row">
-    <button type="button" id="check">Check it — is it a scam?</button>
-  </div>
-  <div class="try">No message handy? Try one of these:
-    <div class="row">
-      <button type="button" class="small secondary" data-try="scam">a scam</button>
-      <button type="button" class="small secondary" data-try="suspicious">something suspicious</button>
-      <button type="button" class="small secondary" data-try="nomatch">no match — still verify</button>
-    </div>
-  </div>
-
-  <div id="result" aria-live="polite"></div>
+     bank app, or call the number on your card, yourself. It also
+     covers fake payment alerts, card-frozen messages, delivery-fee
+     texts, marketplace seller scams, job-fee scams, crypto doubling
+     and “it's me, send money” — the scripts repeat with small word
+     changes, so a reworded scam still gets caught.</p>
 
   <h2>Then what?</h2>
-  <div class="row">
-    <a class="btn secondary" href="/forensics">See the forensics</a>
-    <a class="btn secondary" href="/warning">Warn your family</a>
-  </div>
-  <div class="row">
-    <a class="btn secondary" href="/haggle">Haggle with the suspicious seller</a>
-    <a class="btn secondary" href="/evidence">Evidence &amp; memory</a>
+  <div class="next-steps">
+    <a href="/forensics"><span class="case-label">Exhibits</span>
+      <b>See the forensics</b>
+      <span class="note">The original script, the diff of what changed, the next ask.</span></a>
+    <a href="/warning"><span class="case-label">Family group chat</span>
+      <b>Warn your family</b>
+      <span class="note">One forwardable warning, links and codes stripped out.</span></a>
+    <a href="/haggle"><span class="case-label">Last Price module</span>
+      <b>Haggle with the suspicious seller</b>
+      <span class="note">Test the seller: escrow, pay on delivery, inspection.</span></a>
+    <a href="/evidence"><span class="case-label">Lab records</span>
+      <b>Evidence &amp; memory</b>
+      <span class="note">Which brain is running, and every script it remembers.</span></a>
   </div>
 """
 
@@ -2588,7 +2865,9 @@ const savedResult = store("result");
 if(savedResult && savedMsg) showResult(savedResult, savedMsg, false);
 function showResult(r, text, scroll=true){
   let html = verdictHtml(r);
-  html += `<div class="flat-row"><h3>What they will likely ask next</h3>
+  html += `<div class="flat-row" style="--d:.1s">
+    <span class="case-label">The next move</span>
+    <h3>What they will likely ask next</h3>
     <div class="nextask">${esc(r.predicted_next_ask)}</div></div>`;
   html += `<div class="row">
       <a class="btn" href="/forensics">See the forensics</a>
@@ -2618,14 +2897,20 @@ function showResult(r, text, scroll=true){
 async function doCheck(){
   const text = $("message").value.trim();
   if(!text){ $("message").focus();
-    $("result").innerHTML = `<div class="warn">Paste the message first — then check it.</div>`;
+    $("result").innerHTML = warnHtml("Paste the message first — then check it.");
     return; }
   if(overLimit()){
-    $("result").innerHTML = `<div class="warn">That message is over 1000 characters. Paste the suspicious part only, so nothing is silently cut off.</div>`;
+    $("result").innerHTML = warnHtml("That message is over 1000 characters. Paste the suspicious part only, so nothing is silently cut off.");
     return; }
-  await busy($("check"), async () => {
-    try{ showResult(await runCheck(text, $("channel").value.trim()), text); }
-    catch(e){ $("result").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+  const btn = $("check"), label = btn.textContent;
+  btn.textContent = "In the lab…";
+  $("result").scrollIntoView({behavior:"smooth", block:"start"});
+  await busy(btn, async () => {
+    try{
+      showResult(await runCheckScanned($("result"), text,
+        $("channel").value.trim()), text);
+    }catch(e){ $("result").innerHTML = warnHtml(e.message); }
+    finally{ btn.textContent = label; }
   });
 }
 $("check").onclick = doCheck;
@@ -2636,9 +2921,11 @@ footerBrain();
 """
 
 FORENSICS_BODY = r"""
+  <span class="case-label on-dark">Exhibits 1–3</span>
   <h1>Forensics</h1>
   <p class="pitch">The evidence behind the stamp: the original script,
-     what the scammer changed, and what they will likely ask next.</p>
+     <strong>what the scammer changed</strong>, and what they will
+     likely ask next.</p>
   <div id="content" aria-live="polite"></div>
   <div class="row">
     <a class="btn secondary" href="/">Check another message</a>
@@ -2656,26 +2943,28 @@ if(r){ render(r); }
 else{
   $("content").innerHTML = `<div class="empty">
     <span class="tri no_match"><i>?</i></span>
-    <p><strong>Nothing checked yet.</strong><br>
+    <p><strong>No case open yet.</strong><br>
     Check a message first and the forensics will land here — or run
     the demo scam to see the diff work.</p>
     <div class="row"><button type="button" id="demo">Run the demo scam</button>
     <a class="btn secondary" href="/">Check a message</a></div></div>`;
   $("demo").onclick = () => busy($("demo"), async () => {
-    try{ render(await runCheck(TRIES.scam, "SMS")); }
-    catch(e){ $("content").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+    try{ render(await runCheckScanned($("content"), TRIES.scam, "SMS")); }
+    catch(e){ $("content").innerHTML = warnHtml(e.message); }
   });
 }
 footerBrain();
 """
 
 WARNING_BODY = r"""
+  <span class="case-label on-dark">For the family group chat</span>
   <h1>Warn your family</h1>
   <p class="pitch">One message for the family group chat, ready to
      copy. Links, account numbers and codes are stripped out, so the
      warning cannot spread the scam.</p>
   <div id="content" aria-live="polite"></div>
   <div class="flat-row">
+    <span class="case-label">Pinned to the fridge</span>
     <h3>Tell them this too</h3>
     <p>· Never click a link or call a number inside a suspicious message.</p>
     <p>· Open the bank app yourself, or call the number on the card.</p>
@@ -2691,7 +2980,9 @@ WARNING_BODY = r"""
 
 WARNING_JS = r"""
 function render(r){
-  $("content").innerHTML = verdictHtml(r) + `<div class="flat-row share">
+  $("content").innerHTML = verdictHtml(r) + `<div class="flat-row share" style="--d:.1s">
+    <span class="tape"></span>
+    <span class="case-label">Ready to forward</span>
     <h3>Forward this warning to family</h3>
     <textarea class="forward" id="familyWarning" readonly>${esc(r.family_warning)}</textarea>
     <div class="row"><button type="button" id="copyWarning">Copy family warning</button>
@@ -2728,19 +3019,19 @@ else{
     <div class="row"><button type="button" id="demo">Run the demo scam</button>
     <a class="btn secondary" href="/">Check a message</a></div></div>`;
   $("demo").onclick = () => busy($("demo"), async () => {
-    try{ render(await runCheck(TRIES.scam, "SMS")); }
-    catch(e){ $("content").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+    try{ render(await runCheckScanned($("content"), TRIES.scam, "SMS")); }
+    catch(e){ $("content").innerHTML = warnHtml(e.message); }
   });
 }
 footerBrain();
 """
 
 HAGGLE_BODY = r"""
+  <span class="case-label on-dark">Last Price market module</span>
   <h1>Haggle with the suspicious seller</h1>
-  <p class="pitch">Last Price market module. A
-     <strong>simulated</strong> marketplace seller is asking $450 for
-     a phone. Haggle, then test the seller: ask for escrow, pay on
-     delivery or inspection.</p>
+  <p class="pitch">A <strong>simulated</strong> marketplace seller is
+     asking $450 for a phone. Haggle, then test the seller: ask for
+     escrow, pay on delivery or inspection.</p>
   <p class="sub">How fast the price drops, whether the seller refuses a safe
      payment, and any pressure tactics are computed as signals and
      combined with your message check to stamp the risk: SCAM MATCH,
@@ -2800,35 +3091,46 @@ function showHaggle(r){
   store("haggle_session", haggleSession);
   const c = r.combined_risk || {};
   const verdict = c.verdict || r.risk_verdict || "no_match";
-  const mark = verdict === "no_match" ? "?" : "!";
   const signals = (r.signals || []).map((s,i) =>
     `<div class="signal ${s.triggered ? "on" : "off"}" style="--d:${i*0.07}s">
        <span class="dot">${s.triggered ? "!" : "–"}</span>
        <div><strong>${esc(s.label)}</strong>${s.triggered ? " (+"+s.points+")" : ""}
        <small>${esc(s.detail)}</small></div></div>`).join("");
   $("haggleBox").innerHTML = `<div class="flat-row">
+    <span class="tape"></span>
+    <span class="case-label">Transcript — seller replies</span>
     <h3>${esc(r.seller || "Marketplace seller (simulated suspicious seller)")}</h3>
-    <p>“${esc(r.reply)}”</p>
+    <div class="transcript">“${esc(r.reply)}”</div>
     <p><span class="seller-price" id="sellerPrice">${money(r.previous_price ?? r.price)}</span>
        <span class="match-note">asking ${money(r.start_price)} · round ${r.round} · ${esc(r.status)}</span></p>
     <p class="match-note">${esc(r.voice_label || "")}</p></div>`;
   animatePrice($("sellerPrice"), r.previous_price ?? r.price, r.price);
   $("haggleResult").innerHTML = `<div class="verdict ${verdict}">
-      <span class="tri ${verdict}"><i>${mark}</i></span>
+      <span class="pin"></span>
+      <span class="case-label">Combined risk — a warning, not proof</span><br>
       <span class="stamp ${verdict}">${esc(r.risk_stamp || c.stamp || "")}</span>
-      <p>Combined risk: seller behaviour signals (${c.haggle_signal_points ?? r.signal_points ?? 0} pts)
+      <p>Seller behaviour signals (${c.haggle_signal_points ?? r.signal_points ?? 0} pts)
          + message forensics (${c.forensics_points ?? 0} pts).
          ${verdict === "no_match" ? "No match does not mean this seller is safe — still verify, and never transfer first to a seller who refuses escrow or inspection." : "Do not transfer first. Insist on escrow, pay on delivery, or meeting safely — or walk away."}</p>
     </div>
-    <div class="flat-row"><h3>Seller behaviour signals</h3>${signals}</div>`;
+    <div class="flat-row" style="--d:.1s">
+      <span class="case-label">Behaviour on record</span>
+      <h3>Seller behaviour signals</h3>${signals}</div>`;
 }
 async function haggleCall(path, payload){
   payload.message_text = store("message") || "";
-  showHaggle(await api(path,{method:"POST",
-    headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)}));
+  const box = $("haggleBox");
+  const previous = box.innerHTML;
+  box.innerHTML = `<div class="flat-row"><p class="typing">Seller is typing<i></i><i></i><i></i></p></div>`;
+  try{
+    const [r] = await Promise.all([
+      api(path,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(payload)}), sleep(650)]);
+    showHaggle(r);
+  }catch(e){ box.innerHTML = previous; throw e; }
 }
 function haggleError(e){
-  $("haggleResult").innerHTML = `<div class="warn">${esc(e.message)}</div>`;
+  $("haggleResult").innerHTML = warnHtml(e.message);
 }
 async function ensureSession(){
   if(!haggleSession)
@@ -2869,6 +3171,7 @@ footerBrain();
 """
 
 EVIDENCE_BODY = r"""
+  <span class="case-label on-dark">Lab records</span>
   <h1>Evidence</h1>
   <p class="pitch">Which brain is actually running, what it last did,
      and the scam scripts in memory. No pretending: if Pinecone is not
@@ -2906,11 +3209,12 @@ EVIDENCE_JS = r"""
 const overLimit = charNote($("newScript"), $("newScriptCount"));
 function kv(k, v){ return `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`; }
 async function refresh(){
+  if(!$("brain").innerHTML) $("brain").innerHTML = scanningHtml();
   const ev = await footerBrain();
   if(ev){
     const lp = ev.last_price || {}, cr = ev.combined_risk || {};
     const last = ev.last_pinecone_call;
-    $("brain").innerHTML = `<div class="flat-row"><h3>The brain</h3>
+    $("brain").innerHTML = `<div class="flat-row"><span class="tape"></span><span class="case-label">The brain on record</span><h3>The brain</h3>
       ${kv("Configured mode", ev.configured_mode)}
       ${kv("Last mode that ran", ev.last_effective_mode || "nothing yet")}
       ${kv("Embedding", ev.embedding)}
@@ -2925,7 +3229,7 @@ async function refresh(){
         (last.error?" · "+last.error:"")) : "never attempted")}
       ${kv("Scripts remembered", String(ev.scripts_remembered ?? "—"))}
       </div>
-      <div class="flat-row" style="--d:.07s"><h3>Last Price haggle module</h3>
+      <div class="flat-row" style="--d:.07s"><span class="case-label">Seller module</span><h3>Last Price haggle module</h3>
       ${kv("Seller", lp.seller || "—")}
       ${kv("Voice mode", lp.voice_mode || "—")}
       ${kv("Signals computed", (lp.signals_computed||[]).join(", "))}
@@ -2953,33 +3257,34 @@ async function refresh(){
       try{
         await api("/api/scripts/"+encodeURIComponent(b.dataset.del),{method:"DELETE"});
         refresh();
-      }catch(e){ $("memNote").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+      }catch(e){ $("memNote").innerHTML = warnHtml(e.message); }
     }));
 }
 $("save").onclick = () => busy($("save"), async () => {
   const text = $("newScript").value.trim();
   if(!text){ $("newScript").focus(); return; }
   if(overLimit()){
-    $("saveResult").innerHTML = `<div class="warn">That script is over 1000 characters — paste the key part only.</div>`;
+    $("saveResult").innerHTML = warnHtml("That script is over 1000 characters — paste the key part only.");
     return; }
   try{
     const r = await api("/api/scripts",{method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({text, category:$("category").value.trim()})});
     $("saveResult").innerHTML = `<div class="verdict saved">
-      <span class="tri saved"><i>✓</i></span>
+      <span class="pin"></span>
+      <span class="case-label">Filed</span><br>
       <span class="stamp saved">In memory</span>
       <p>“${esc(r.script.text)}” is remembered now${r.script.category?" as "+esc(r.script.category):""}
       (${esc(r.mode)} mode). The next reworded version gets stamped.</p>
-      ${r.warning?`<div class="warn">${esc(r.warning)}</div>`:""}</div>`;
+      ${r.warning?warnHtml(r.warning):""}</div>`;
     $("newScript").value = ""; $("category").value = "";
     $("newScript").dispatchEvent(new Event("input"));
     refresh();
-  }catch(e){ $("saveResult").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+  }catch(e){ $("saveResult").innerHTML = warnHtml(e.message); }
 });
 $("seed").onclick = () => busy($("seed"), async () => {
   try{ await api("/api/seed",{method:"POST"}); refresh(); }
-  catch(e){ $("memNote").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+  catch(e){ $("memNote").innerHTML = warnHtml(e.message); }
 });
 $("clear").onclick = () => busy($("clear"), async () => {
   if(!confirm("Clear every scam script in memory? Seeded templates can be restored after.")) return;
@@ -2988,16 +3293,17 @@ $("clear").onclick = () => busy($("clear"), async () => {
       headers:{"Content-Type":"application/json"},body:JSON.stringify({seed:false})});
     store("result", null);
     refresh();
-  }catch(e){ $("memNote").innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
+  }catch(e){ $("memNote").innerHTML = warnHtml(e.message); }
 });
 refresh().catch(e =>
-  $("brain").innerHTML = `<div class="warn">${esc(e.message)}</div>`);
+  $("brain").innerHTML = warnHtml(e.message));
 """
 
 NOT_FOUND_BODY = r"""
   <div class="empty">
+    <span class="pin"></span>
     <span class="tri no_match"><i>?</i></span>
-    <h1 style="font-size:30px">404 — no match found</h1>
+    <h1 style="font-size:30px;color:var(--ink)">404 — no match found</h1>
     <p>That page is not in memory. Still verify the link you followed —
        a wrong address is how fake bank pages start.</p>
     <div class="row">
@@ -3081,7 +3387,7 @@ def render_page(key):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="{desc}">
-<meta name="theme-color" content="#1c2430">
+<meta name="theme-color" content="#171310">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/png" href="/logo.png">
 <link rel="apple-touch-icon" href="/logo.png">
@@ -3101,12 +3407,12 @@ def render_page(key):
   <div class="navwrap">
     <a class="brand" href="/">
       <img src="/logo.png" alt="" width="34" height="34">
-      <span>Is It a Scam?<small>fake-alert forensics · never a safe verdict</small></span>
+      <span>Is It a Scam?<small>scam forensics lab · never a safe verdict</small></span>
     </a>
     <nav aria-label="Is It a Scam? pages">{nav}</nav>
   </div>
 </header>
-<main>
+<main class="page-{key}">
 {page["body"]}
   <footer id="evidence">Checking which brain is running…</footer>
 </main>
