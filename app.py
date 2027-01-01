@@ -9449,14 +9449,13 @@ PAGE_CSS = r"""
   body{margin:0;color:var(--ink);font-family:var(--sans);line-height:1.5;
        overflow-x:clip;overflow-wrap:anywhere;
        background-color:var(--cork);
-       background-image:var(--cork-grain),var(--cork-grain);
-       background-size:240px 240px,97px 97px;
-       background-position:0 0,53px 31px}
+       background-image:var(--cork-grain);
+       background-size:240px 240px}
   /* wood frame round the whole board, like ref 1 and ref 3 */
   body::before{content:"";position:fixed;inset:0;z-index:60;pointer-events:none;
        border:12px solid var(--wood);
        box-shadow:inset 0 0 0 2px var(--wood-dark),
-                  inset 0 0 42px var(--shadow)}
+                  inset 0 0 18px var(--shadow)}
   @view-transition{navigation:auto}
   ::view-transition-old(root){animation:vt-out .16s ease-in both}
   ::view-transition-new(root){animation:vt-in .26s ease-out both}
