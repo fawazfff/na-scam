@@ -6944,8 +6944,9 @@ FONT_B64 = {
     ),
 }
 
-# Real photographs (Pexels License, free to use; credits in
-# photos/CREDITS.md and the page footer), resized to WebP and
+# Real photographs (Pexels License, free to use, no credit
+# needed on the page; credits kept in photos/CREDITS.md),
+# resized to WebP and
 # embedded like the fonts so the Sprite stays one stdlib file and
 # nothing is hotlinked. Served at /photos/<name>.webp.
 PHOTO_B64 = {
@@ -9412,7 +9413,7 @@ PHOTO_B64 = {
 NAV = [
     ("/", "Check", "check"),
     ("/forensics", "Forensics", "forensics"),
-    ("/haggle", "Haggle Seller", "haggle"),
+    ("/haggle", "Haggle", "haggle"),
     ("/warning", "Warning", "warning"),
     ("/evidence", "Evidence", "evidence"),
 ]
@@ -9562,20 +9563,33 @@ PAGE_CSS = r"""
        padding:6px 2px 2px;text-align:center}
   .intro-grid{display:grid;grid-template-columns:minmax(0,1fr) 168px;
        gap:20px;align-items:start}
-  .photo-wide{transform:rotate(-.6deg);margin:24px 0 6px;padding:10px 10px 8px}
-  .photo-wide img{aspect-ratio:21/8;object-position:center 42%}
-  .photo-wide figcaption{text-align:left;font-size:20px;padding-left:4px}
+  .photo-wide{transform:rotate(-.6deg);margin:0;padding:9px 9px 7px}
+  .photo-wide img{aspect-ratio:16/10;object-position:center 42%}
+  .photo-wide figcaption{text-align:left;font-size:19px;padding-left:4px}
+  .page-head{display:grid;gap:18px;align-items:stretch;margin-bottom:8px}
+  .head-sheet{background:var(--paper);position:relative;padding:18px 22px 16px;
+       transform:rotate(-.5deg);box-shadow:6px 8px 0 var(--shadow)}
+  .head-sheet .pitch{max-width:52ch}
+  .head-list{list-style:none;margin:16px 0 2px;padding:0;
+       font-family:var(--news-font);font-size:16.5px;color:var(--ink-soft)}
+  .head-list li{padding:7px 0;border-top:1px dashed var(--line)}
+  .head-list b{font-family:var(--type);font-weight:400;color:var(--red);
+       margin-right:10px}
+  .page-head .pitch{margin-top:12px}
+  @media (min-width:861px){
+    .page-head{grid-template-columns:minmax(0,1fr) 400px;gap:40px}
+    .page-head .photo-wide{margin-top:6px}
+  }
   .fridge-photo{transform:rotate(-1.6deg);margin:10px auto 16px;max-width:520px}
   .fridge-photo img{aspect-ratio:16/10;object-position:center 30%}
-  .credits{margin-top:14px;background:var(--news);color:var(--ink-soft);
-       font-family:var(--type);font-size:12px;line-height:1.7;
-       padding:10px 16px;transform:rotate(.3deg);
-       box-shadow:4px 5px 0 var(--shadow)}
-  .credits a{color:var(--red)}
   @media (max-width:640px){
-    .intro-grid{grid-template-columns:minmax(0,1fr) 102px;gap:13px}
+    .intro-grid{grid-template-columns:minmax(0,1fr) 112px;gap:12px}
+    .photo-print{padding:6px 6px 5px}
+    .photo-print .tape{width:62px;margin-left:-31px;height:20px;top:-10px}
     .photo-print figcaption{font-size:15.5px}
-    .photo-wide img{aspect-ratio:16/10}
+    .photo-wide img{aspect-ratio:21/9}
+    .photo-wide figcaption{font-size:16px}
+    .head-list b{display:inline-block;min-width:62px;margin-right:4px}
   }
   @media (min-width:861px){
     .fridge-photo{grid-row:span 4;margin:4px 0}
@@ -9906,13 +9920,15 @@ PAGE_CSS = r"""
     body::before{border-width:7px}
     main{padding:14px 18px 56px}
     .navwrap{padding:9px 16px}
-    h1{font-size:24px}
+    h1{font-size:22.5px}
     .pitch{font-size:15px}
     .brand{font-size:19px}
     .brand small{display:none}
     .brand img{width:30px;height:30px}
-    nav{margin-left:0;width:100%}
-    nav a{padding:8px 11px;font-size:13px}
+    nav{margin-left:0;width:100%;display:grid;
+        grid-template-columns:repeat(5,minmax(0,1fr));overflow:visible}
+    nav a{padding:8px 1px;font-size:10.5px;justify-content:center;
+          transform:none;white-space:nowrap;letter-spacing:-.3px}
     .hero{gap:30px}
     .exhibit,.board-card,.hero-left .intro-sheet{padding:15px 16px}
     .bubble textarea{min-height:74px}
@@ -10058,7 +10074,7 @@ const sleep = ms => new Promise(res => setTimeout(res, ms));
 function scanningHtml(){
   const steps = [
     "Reading the message, word for word",
-    "Matching it against known scam scripts in Pinecone",
+    "Matching it against known scam scripts in memory",
     "Checking the classic red flags in the wording",
     "Diffing it against the closest original script"
   ];
@@ -10093,6 +10109,11 @@ function animatePrice(el, from, to){
     if(k < 1) requestAnimationFrame(tick);
   })(t0);
 }
+function brainNote(r){
+  return /pinecone/i.test(r.embedding||"") && !/local|fallback/i.test(r.embedding||"")
+    ? "matched in Pinecone memory"
+    : "matched against the local copy of the script memory";
+}
 function verdictHtml(r){
   const best = r.matches && r.matches[0];
   const heads = {
@@ -10119,7 +10140,7 @@ function verdictHtml(r){
   } else if(r.forensics && best){
     html += `<div class="bar"><i data-pct="${best.percent}"></i></div>
       <p><span class="pct">${best.percent}%</span> match to a known script<br>
-      <span class="match-note">${receipt(best)}<br>(${esc(r.embedding)})</span></p>` + flagList;
+      <span class="match-note">${receipt(best)}<br>${esc(brainNote(r))}</span></p>` + flagList;
   } else if(best){
     html += `<p class="channel">Nearest known script is only
       ${best.percent}% similar (${receipt(best)}) — below the warning
@@ -10232,9 +10253,9 @@ async function footerBrain(){
     const ev = await api("/api/evidence");
     const brain = ev.configured_mode === "pinecone"
       ? "Pinecone (integrated embeddings + document search via the Sprites gateway)"
-      : "LOCAL FALLBACK — no Pinecone connector configured, demo only";
+      : "local script memory only (Pinecone not connected on this copy)";
     $("evidence").innerHTML =
-      "Brain: <strong>"+esc(brain)+"</strong> · "+esc(ev.embedding)+
+      "Brain: <strong>"+esc(brain)+"</strong>"+
       ' · <a href="/evidence">evidence</a> · <a href="/api/evidence">raw JSON</a>';
     const hm = $("haggleMode");
     if(hm && ev.last_price) hm.textContent = ev.last_price.voice_label;
@@ -10257,7 +10278,7 @@ CHECK_BODY = r"""
   <h1>Your mum just got a <span class="hl">fake bank alert</span>.
       She's about to send the money.</h1>
   <p class="pitch">Paste the message here first. We match it against
-     <strong>known scam scripts in Pinecone</strong>, show exactly what
+     <strong>known scam scripts in memory</strong>, show exactly what
      the scammer changed, predict what they'll ask next — and stamp it
      before anyone clicks, replies or pays.</p>
      </div>
@@ -10299,12 +10320,9 @@ CHECK_BODY = r"""
     <section class="paper board-card" aria-label="Example already analysed">
       <svg class="string" viewBox="0 0 100 100" preserveAspectRatio="none"
            aria-hidden="true">
-        <polyline points="6,5 50,2 94,8 97,42 90,80 48,96 5,74 3,36 6,5"/>
-        <polyline points="3,36 97,42"/>
+        <polyline points="6,5 50,2 94,8"/>
         <circle cx="6" cy="5" r="0.45"/><circle cx="50" cy="2" r="0.45"/>
-        <circle cx="94" cy="8" r="0.45"/><circle cx="97" cy="42" r="0.45"/>
-        <circle cx="90" cy="80" r="0.45"/><circle cx="48" cy="96" r="0.45"/>
-        <circle cx="5" cy="74" r="0.45"/><circle cx="3" cy="36" r="0.45"/>
+        <circle cx="94" cy="8" r="0.45"/>
       </svg>
       <svg class="fingerprint" viewBox="0 0 64 80" aria-hidden="true">
         <path d="M32 8a24 30 0 0 1 24 30c0 14-4 24-8 34"/>
@@ -10446,18 +10464,25 @@ footerBrain();
 """
 
 FORENSICS_BODY = r"""
-  <span class="case-label on-dark">Exhibits 1–3</span>
+  <div class="page-head"><div class="head-sheet"><span class="pin"></span>
+  <span class="case-label">Exhibits 1–3</span>
   <h1>Forensics</h1>
   <p class="pitch">The evidence behind the stamp: the original script,
      <strong>what the scammer changed</strong>, and what they will
      likely ask next.</p>
+  <ul class="head-list">
+    <li><b>1</b>The original script it matched, labelled seeded or yours</li>
+    <li><b>2</b>Added, dropped and swapped phrases, highlighted</li>
+    <li><b>3</b>The next ask, before they make it</li>
+  </ul>
+  </div>
   <figure class="photo-print photo-wide">
     <span class="pin" aria-hidden="true"></span>
     <img src="/photos/evidence-board.webp" width="1280" height="854"
          loading="lazy" decoding="async"
          alt="A corkboard of pinned photos and maps joined by red string, a hand pointing at a clue">
     <figcaption>every script leaves string back to the original</figcaption>
-  </figure>
+  </figure></div>
   <div id="content" aria-live="polite"></div>
   <div class="row">
     <a class="btn secondary" href="/">Check another message</a>
@@ -10735,18 +10760,25 @@ footerBrain();
 """
 
 EVIDENCE_BODY = r"""
-  <span class="case-label on-dark">Lab records</span>
+  <div class="page-head"><div class="head-sheet"><span class="pin"></span>
+  <span class="case-label">Lab records</span>
   <h1>Evidence</h1>
   <p class="pitch">Which brain is actually running, what it last did,
      and the scam scripts in memory. No pretending: if Pinecone is not
-     connected, this page says LOCAL FALLBACK.</p>
+     connected, this page says so plainly.</p>
+  <ul class="head-list">
+    <li><b>Mode</b>Pinecone on the live copy, local memory elsewhere</li>
+    <li><b>Calls</b>Every Pinecone call counted, last one on record</li>
+    <li><b>Memory</b>All 11 seeded scripts, open to read</li>
+  </ul>
+  </div>
   <figure class="photo-print photo-wide">
     <span class="tape" aria-hidden="true"></span>
     <img src="/photos/card-phone.webp" width="1100" height="688"
          loading="lazy" decoding="async"
          alt="Hands holding a bank card in one hand and a phone in the other">
     <figcaption>what the script is after: the card, the code, the transfer</figcaption>
-  </figure>
+  </figure></div>
   <div id="brain" aria-live="polite"></div>
 
   <h2>Add a scam script you've seen</h2>
@@ -10796,9 +10828,11 @@ async function refresh(){
     const lp = ev.last_price || {}, cr = ev.combined_risk || {};
     const last = ev.last_pinecone_call;
     $("brain").innerHTML = `<div class="flat-row"><span class="tape"></span><span class="case-label">The brain on record</span><h3>The brain</h3>
-      ${kv("Configured mode", ev.configured_mode)}
+      ${kv("Configured mode", ev.configured_mode === "pinecone" ? "Pinecone" : "local demo seed")}
       ${kv("Last mode that ran", ev.last_effective_mode || "nothing yet")}
-      ${kv("Embedding", ev.embedding)}
+      ${kv("Embedding", /local/i.test(ev.embedding||"")
+        ? "local hashing embedding (512d), Pinecone not connected on this copy, paraphrase matching is weaker"
+        : ev.embedding)}
       ${kv("Vector store", ev.vector_store)}
       ${kv("Thresholds", "SCAM ≥ "+ev.thresholds.scam+" · SUSPICIOUS ≥ "+ev.thresholds.suspicious)}
       ${kv("Pinecone connection id set", ev.pinecone_connection_id_set ? "yes" : "no")}
@@ -10998,15 +11032,6 @@ def render_page(key):
 <main class="page-{key}">
 {page["body"]}
   <footer id="evidence">Checking which brain is running…</footer>
-  <div class="credits">Photos, free to use under the
-    <a href="https://www.pexels.com/license/">Pexels License</a>:
-    mum reading the alert and on the sofa by
-    <a href="https://www.pexels.com/photo/6874053/">Teona Swift</a>,
-    evidence board by
-    <a href="https://www.pexels.com/photo/8369520/">cottonbro studio</a>,
-    card and phone by
-    <a href="https://www.pexels.com/photo/7534379/">Mikhail Nilov</a>.
-    Full credits in photos/CREDITS.md in the repo.</div>
 </main>
 <script>
 {SHARED_JS}

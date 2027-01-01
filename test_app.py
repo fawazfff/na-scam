@@ -664,9 +664,10 @@ class HttpTest(unittest.TestCase):
                 self.assertEqual(r.status, 200, path)
                 self.assertTrue(r.read(), path)
 
-    def test_real_photos_served_and_credited(self):
+    def test_real_photos_served_without_page_credits(self):
         # Four real photos, self-hosted WebP, never hotlinked, with
-        # alt text, lazy loading below the hero and footer credits.
+        # alt text, lazy loading below the hero, and no creator
+        # credits in the visible page (Pexels needs none).
         for path in ("/photos/mum-alert.webp", "/photos/mum-sofa.webp",
                      "/photos/evidence-board.webp",
                      "/photos/card-phone.webp"):
@@ -683,10 +684,10 @@ class HttpTest(unittest.TestCase):
         _s, home = self._page("/")
         self.assertIn('src="/photos/mum-alert.webp"', home)
         self.assertIn("older woman frowning at her phone", home)
-        self.assertIn("Pexels License", home)
-        self.assertIn("Teona Swift", home)
-        self.assertIn("cottonbro studio", home)
-        self.assertIn("Mikhail Nilov", home)
+        self.assertNotIn("Pexels License", home)
+        self.assertNotIn("Teona Swift", home)
+        self.assertNotIn("cottonbro studio", home)
+        self.assertNotIn("Mikhail Nilov", home)
         self.assertNotIn("images.pexels.com", home)
         _s, warning = self._page("/warning")
         self.assertIn('src="/photos/mum-sofa.webp"', warning)

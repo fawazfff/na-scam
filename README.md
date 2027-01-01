@@ -235,7 +235,7 @@ removed / changed phrase diff, predicted next ask, family warning
 - **Honest fallback**: with no connector configured, the app runs in
   a clearly-labelled local demo mode (deterministic hashing embedding
   + local vector store, thresholds ≥ 0.60 scam / ≥ 0.30 suspicious).
-  The footer says LOCAL FALLBACK. If a Pinecone call fails mid-demo
+  The footer says local script memory only, in plain words. If a Pinecone call fails mid-demo
   it falls back the same way and shows a warning on screen — it never
   silently pretends Pinecone answered. `GET /api/evidence` always
   reports the configured mode, the mode that actually ran last, and

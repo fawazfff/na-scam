@@ -2,8 +2,8 @@
 
 All four photographs are free to use under the
 [Pexels License](https://www.pexels.com/license/) (free for commercial
-use, attribution not required — credited here and in the site footer
-anyway). They were downloaded from Pexels, cropped, resized and
+use, attribution not required — credited here in the repo only,
+not on the site). They were downloaded from Pexels, cropped, resized and
 converted to WebP, and are self-hosted by the app at `/photos/*.webp`
 (embedded in `app.py` like the fonts, so the Sprite stays one stdlib
 file and nothing is hotlinked). The processed WebP files also live in
