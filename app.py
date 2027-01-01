@@ -9441,7 +9441,7 @@ PAGE_CSS = r"""
     --news-font:"Newsreader",Georgia,"Times New Roman",serif;
     --sans:"Archivo",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
     --hand:"Caveat","Segoe Script",cursive;
-    --cork-grain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.55' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0.35 0 0 0 0 0.2 0 0 0 0 0.05 0 0 0 0.95 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
+    --cork-grain:radial-gradient(rgba(43,24,5,.16) 1px,transparent 1.7px),radial-gradient(rgba(255,232,196,.13) 1px,transparent 1.7px);
     --map-lines:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='280' viewBox='0 0 360 280'%3E%3Cg fill='none' stroke='%23a68d5f' stroke-width='1.4' opacity='0.65'%3E%3Cpath d='M0 60 C90 40 150 110 360 70'/%3E%3Cpath d='M0 170 C120 140 200 220 360 180'/%3E%3Cpath d='M70 0 C90 90 40 190 110 280'/%3E%3Cpath d='M230 0 C210 80 290 170 250 280'/%3E%3Cpath d='M0 250 C140 220 240 270 360 240'/%3E%3Cpath d='M140 0 L180 280' stroke-dasharray='5 6'/%3E%3Ccircle cx='180' cy='140' r='46'/%3E%3Ccircle cx='180' cy='140' r='86' stroke-dasharray='3 7'/%3E%3C/g%3E%3C/svg%3E");
   }
   *{box-sizing:border-box}
@@ -9450,7 +9450,8 @@ PAGE_CSS = r"""
        overflow-x:clip;overflow-wrap:anywhere;
        background-color:var(--cork);
        background-image:var(--cork-grain);
-       background-size:240px 240px}
+       background-size:23px 23px,37px 37px;
+       background-position:0 0,11px 17px}
   /* wood frame round the whole board, like ref 1 and ref 3 */
   body::before{content:"";position:fixed;inset:0;z-index:60;pointer-events:none;
        border:12px solid var(--wood);
