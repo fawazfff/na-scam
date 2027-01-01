@@ -41,7 +41,15 @@ the paste box as a pinned sheet of ruled paper slightly rotated,
 the analysed example as newspaper clippings joined by actual red
 string (SVG lines between pins), yellow sticky notes for the next
 ask and the family warning, marker highlights, a fingerprint
-clipping and #1 / #3 sticky tags. Type is Special Elite
+clipping and #1 / #3 sticky tags. Real photographs are pinned to
+the board as white-bordered prints with tape and handwritten
+captions: mum reading the alert on the home screen, the same mum
+on her sofa on the Warning page, a real red-string evidence board
+on Forensics, and a card-and-phone shot on Evidence. All four are
+free to use under the Pexels License (Teona Swift, cottonbro
+studio, Mikhail Nilov — see `photos/CREDITS.md`), cropped to WebP
+(about 140 KB total), self-hosted at `/photos/*.webp`, never
+hotlinked. Type is Special Elite
 (typewriter headlines and stamps), Newsreader (newspaper-column
 transcripts and diffs), Archivo (buttons) and Caveat (handwritten
 tags), self-hosted as latin woff2 served by the app itself so the

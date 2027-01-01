@@ -664,6 +664,40 @@ class HttpTest(unittest.TestCase):
                 self.assertEqual(r.status, 200, path)
                 self.assertTrue(r.read(), path)
 
+    def test_real_photos_served_and_credited(self):
+        # Four real photos, self-hosted WebP, never hotlinked, with
+        # alt text, lazy loading below the hero and footer credits.
+        for path in ("/photos/mum-alert.webp", "/photos/mum-sofa.webp",
+                     "/photos/evidence-board.webp",
+                     "/photos/card-phone.webp"):
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{self.port}{path}",
+                    timeout=5) as r:
+                self.assertEqual(r.status, 200, path)
+                self.assertEqual(r.headers.get_content_type(),
+                                 "image/webp", path)
+                body = r.read()
+                self.assertEqual(body[:4], b"RIFF", path)
+                self.assertEqual(body[8:12], b"WEBP", path)
+                self.assertLess(len(body), 300_000, path)
+        _s, home = self._page("/")
+        self.assertIn('src="/photos/mum-alert.webp"', home)
+        self.assertIn("older woman frowning at her phone", home)
+        self.assertIn("Pexels License", home)
+        self.assertIn("Teona Swift", home)
+        self.assertIn("cottonbro studio", home)
+        self.assertIn("Mikhail Nilov", home)
+        self.assertNotIn("images.pexels.com", home)
+        _s, warning = self._page("/warning")
+        self.assertIn('src="/photos/mum-sofa.webp"', warning)
+        self.assertIn('loading="lazy"', warning)
+        _s, forensics = self._page("/forensics")
+        self.assertIn('src="/photos/evidence-board.webp"', forensics)
+        _s, evidence_page = self._page("/evidence")
+        self.assertIn('src="/photos/card-phone.webp"', evidence_page)
+        for html in (home, warning, forensics, evidence_page):
+            self.assertNotIn("LOOKS " + "CLEAN", html)
+
     def test_add_then_scam_check_over_http(self):
         status, added = self._req(
             "POST", "/api/scripts",
