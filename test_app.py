@@ -141,11 +141,20 @@ class LocalModeTest(unittest.TestCase):
         self.assertEqual(r["stamp"], "SCAM MATCH")
 
     def test_empty_memory_is_no_match_still_verify(self):
-        r = app.check_message(SCAM)
+        # No scripts remembered and no red flags: NO MATCH, still
+        # verify — never a safe verdict.
+        r = app.check_message(NO_MATCH)
         self.assertEqual((r["verdict"], r["stamp"]),
                          ("no_match", "NO MATCH FOUND"))
         self.assertTrue(r["still_verify"])
         self.assertEqual(r["matches"], [])
+        # But a classic pattern stamps from its red flags alone,
+        # even with an empty memory.
+        r = app.check_message(SCAM)
+        self.assertEqual(r["stamp"], "SCAM MATCH")
+        self.assertEqual(r["matches"], [])
+        self.assertEqual(r["forensics"]["basis"],
+                         "red flags in the message")
 
     def test_own_script_carries_category_and_is_not_seeded(self):
         script, mode, warning = app.add_script(
@@ -875,6 +884,142 @@ class RegressionTest(unittest.TestCase):
         d = app.diff_scripts(wall, wall)
         self.assertLess(time.time() - t0, 2.0)
         self.assertEqual(d["added"], [])
+
+class NormalUserRoundTest(unittest.TestCase):
+    """2027-01-01 simulated normal-user round: realistic messages
+    with names/amounts/small talk dilute the embedding (eight scams
+    scored 30-48% live in Pinecone mode, a legit job offer 41%).
+    Red flags in the message itself must stamp the scams without
+    flagging the legit mail. Simulated personas, labelled as such."""
+
+    def setUp(self):
+        app.reset_store(seed=True)
+
+    def test_realistic_scams_stamp_scam_match(self):
+        for text in [
+            # bank alert, refund the excess
+            "CREDIT ALERT: $1,240.00 has been deposited into ur acct "
+            "ending 4471 from J MILLER. Oops, we sent $740 too much by "
+            "mistake. Pls refund the extra right away to acct "
+            "8841207765 so ur account is not restricted.",
+            # delivery fee
+            "An Post: ur parcel IE8841207 is held at the depot becoz "
+            "the \u20ac2.99 customs fee wasnt paid. Pay in the next "
+            "12 hrs at anpost-redelivery-ie4821.xyz/pay or it gets "
+            "sent back 2moro.",
+            # job fee by gift card
+            "Hello Priya, congrats!! You are shortlisted for remote "
+            "data entry, $35/hr, no interview needed, start Monday. "
+            "To activate your employee ID please pay the $89 training "
+            "+ laptop deposit today by gift card and send the codes "
+            "here.",
+            # romance / crypto doubling
+            "My love, its Sarah. My uncles crypto platform doubled "
+            "my $2,000 in one hour yesterday, guaranteed, no risk at "
+            "all. Send your Bitcoin today before the slots close. "
+            "Dont tell your bank, they will try stop you.",
+            # hi-mum new number
+            "Hi Mum, its me. I dropped my phone down the toilet lol "
+            "this is my new number, save it pls. Rent is due today "
+            "and my banking app wont let me in. Can you send \u00a3950 "
+            "now, ill pay you back friday. Please dont ring my old "
+            "number x",
+            # tax refund (no seeded script is close)
+            "IRS NOTICE: Your federal tax refund of $1,847.32 is "
+            "pending release. Verify your identity, Social Security "
+            "number and bank details within 24 hours at "
+            "irs-refund-claim-7731.top/verify or your refund will be "
+            "cancelled and penalties applied.",
+            # marketplace seller, transfer first
+            "Hey mate iPhone 14 still available, $450, basically "
+            "brand new. Im interstate for work so cant meet. Transfer "
+            "the full amount first and ill post it today with "
+            "tracking, someone else is keen so dont wait too long ay",
+            # landlord deposit, no viewing
+            "Hello Chloe, the flat is yours if you act fast. I am "
+            "abroad for work so no viewings possible, but I will mail "
+            "you the keys. Send the $1,200 deposit plus first month "
+            "by wire transfer today to secure it before another "
+            "tenant takes it. Do not contact the agent, deal only "
+            "with me.",
+        ]:
+            r = app.check_message(text)
+            self.assertEqual(r["stamp"], "SCAM MATCH", text)
+            self.assertTrue(r["red_flags"], text)
+            self.assertGreaterEqual(r["flag_points"], 3, text)
+
+    def test_legit_messages_stay_no_match(self):
+        for text in [
+            # utility bill, autopay
+            "City Power & Light: Your January electric bill is "
+            "$86.42, due January 15. Account ending 4417. You are "
+            "enrolled in autopay, so no action is needed. View your "
+            "statement any time in the City Power app.",
+            # school fee by transfer with reference
+            "Dear Parent, Term 2 invoice for Zawadi at Brookfield "
+            "Academy: tuition $420 due 20 January. Please pay through "
+            "the parent portal you already use, or bank transfer "
+            "using reference ADM-2214 so we can match your payment.",
+            # legit job offer, explicitly no fees
+            "Hi Priya, we enjoyed your interview on Tuesday. We "
+            "would like to offer you the data entry role at $28/hr "
+            "starting 20 January. Your contract is attached; please "
+            "sign and return it. There are no fees to start.",
+            # legit bank fraud alert, never asks for PIN
+            "First National Bank: Did you just try to pay $212.40 at "
+            "an electronics store? Reply YES if this was you or NO "
+            "and we will block the card. We will never ask for your "
+            "PIN or a code.",
+            # legit delivery, no payment due
+            "DHL: Your parcel is out for delivery today between "
+            "10am and 12pm. Track it in the DHL app. No payment "
+            "is due.",
+            # legit landlord after viewing + signed agreement
+            "Hello Chloe, thanks for viewing the flat yesterday. "
+            "The deposit is $1,200, payable to the letting agent by "
+            "bank transfer once you have signed the tenancy "
+            "agreement and received the deposit protection "
+            "certificate.",
+        ]:
+            r = app.check_message(text)
+            self.assertEqual(r["stamp"], "NO MATCH FOUND", text)
+            self.assertLess(r["flag_points"], 2, text)
+
+    def test_flag_only_forensics_is_honest_and_warning_is_clean(self):
+        # Tax refund: no seeded script is close, so the evidence is
+        # the red flags — not a diff against an unrelated script —
+        # and the family warning spreads no link or number.
+        r = app.check_message(
+            "IRS NOTICE: Your federal tax refund of $1,847.32 is "
+            "pending. Verify your Social Security number and bank "
+            "details within 24 hours at irs-refund-claim-7731.top/"
+            "verify or penalties apply. Call 1-800-555-0147.",
+            channel="email")
+        self.assertEqual(r["stamp"], "SCAM MATCH")
+        f = r["forensics"]
+        # The nearest script is a different family, so the evidence
+        # is the flags — never a diff against an unrelated script.
+        self.assertEqual(f["basis"], "red flags in the message")
+        self.assertIsNone(f["diff"])
+        self.assertIsNone(f["original_script"])
+        self.assertEqual(f["category"], "Tax refund scam")
+        self.assertTrue(any(x["id"] == "tax_refund_verify"
+                            for x in r["red_flags"]))
+        w = r["family_warning"]
+        self.assertIn("red flags", w)
+        for leaked in ("irs-refund-claim", "1-800-555-0147"):
+            self.assertNotIn(leaked, w)
+        self.assertIn("[link removed]", w)
+
+    def test_reassurance_never_cancels_a_red_flag(self):
+        # A scammer adding "no fees" while asking for gift-card
+        # codes still stamps.
+        r = app.check_message(
+            "Congrats, you are selected for the job. No fees to "
+            "start — just buy a $75 gift card for your ID card and "
+            "send the codes today to secure your position.")
+        self.assertEqual(r["stamp"], "SCAM MATCH")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

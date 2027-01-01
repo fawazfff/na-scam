@@ -289,6 +289,25 @@ NEXT_ASK_RULES = [
      "They will likely ask for another fee or your bank details next, "
      "and no loan will arrive. A real lender does not charge an "
      "activation fee before paying out."),
+    (("tax refund", "tax"),
+     "They will likely ask for your Social Security number, bank "
+     "details or card details to 'release' the refund, then use them "
+     "for identity theft. A tax office does not release refunds "
+     "through a link in a message — sign in through the official "
+     "site you type yourself."),
+    (("rental deposit", "landlord", "rental"),
+     "They will likely ask for the deposit and first month by wire "
+     "or gift card before any viewing, then disappear — there is no "
+     "flat, or it was never theirs to rent. Never pay a deposit for "
+     "a place you have not seen, to someone you have not met."),
+    (("marketplace seller", "seller scam"),
+     "They will likely insist on a transfer first and refuse escrow, "
+     "pay-on-delivery or meeting safely, then vanish. A real seller "
+     "can wait until you have seen the item."),
+    (("gift card",),
+     "They will likely ask for the gift-card codes next — once the "
+     "codes are read out, the money is gone and cannot be refunded. "
+     "No real employer, bank or official is paid in gift cards."),
     (("mobile account", "identity verification"),
      "They will likely push you to open the link and enter your "
      "identity documents, password or verification code next. Your "
@@ -316,6 +335,150 @@ def predicted_next_ask(category, text=""):
     return ("Expect a follow-up asking for money, a code, or a click, "
             "with more urgency. Verify through a number or app you "
             "already trust before doing anything.")
+
+
+# --------------------------------------------------------------------------
+# Red flags in the message itself. Real messages carry names, amounts
+# and small talk that dilute the embedding score: in a normal-user
+# round (2027-01-01) eight realistic scams scored 30-48% in Pinecone
+# mode — five SUSPICIOUS, three NO MATCH — while a legit job offer
+# scored 41% SUSPICIOUS. Lowering the embedding line would flag legit
+# mail, so instead classic scam patterns in the text itself add
+# explainable points: a strong pattern = 2, secrecy/urgency = 1.
+# >= 3 points stamps SCAM MATCH, >= 2 at least SUSPICIOUS, whatever
+# the embedding said. Explicit reassurance ("no fees to start",
+# "never ask for your PIN") only cancels an embedding-only
+# SUSPICIOUS, never a red flag — and the fee/code patterns below are
+# suppressed by those same negations, so legit notices stay clean.
+# --------------------------------------------------------------------------
+
+def _norm_text(text):
+    t = (text or "").lower().replace("\u2019", "'")
+    return re.sub(r"\s+", " ", t.replace("'", ""))
+
+
+def reassurance_signals(text):
+    """Things a legit sender says that a scammer asking for money,
+    a code or a click usually does not."""
+    t = _norm_text(text)
+    out = []
+    for label, pat in [
+        ("Says no fee or payment is required",
+         r"no (payment|fee|fees|charge|money) (is )?"
+         r"(required|due|needed|necessary|to start|at any stage)"),
+        ("Says they never ask for a PIN, code or password",
+         r"never ask(s|ed)? (you )?for (your )?"
+         r"(pin|code|password|bank details)"),
+        ("Says no action is needed",
+         r"no action (is )?(needed|required)"),
+        ("Tells you to type the official address yourself",
+         r"type the (address|url|website) yourself"),
+        ("Payment only after a signed agreement",
+         r"(signed|sign) (the )?(tenancy |rental )?agreement|"
+         r"deposit protection"),
+    ]:
+        if re.search(pat, t):
+            out.append(label)
+    return out
+
+
+def red_flags(text):
+    """Classic scam patterns present in this message, in plain words
+    a normal user can check against what they received."""
+    t = _norm_text(text)
+    reassured = reassurance_signals(text)
+    no_fee = any("no fee" in r for r in reassured)
+    never_ask = any("never ask" in r for r in reassured)
+    flags = []
+
+    def add(fid, label, category, points=2):
+        flags.append({"id": fid, "label": label,
+                      "category": category, "points": points})
+
+    def has(pat):
+        return bool(re.search(pat, t))
+
+    if has(r"(refund|return|send back|reverse).{0,40}"
+           r"(excess|extra|too much|mistake|overpaid)") or \
+       has(r"(sent|paid).{0,30}(too much|by mistake).{0,80}"
+           r"(refund|return|send)"):
+        add("refund_excess",
+            "Asks you to refund an 'excess' payment sent by mistake",
+            "Fake bank / payment alert")
+    if not no_fee and has(r"(parcel|package|delivery|customs)") and \
+       has(r"(pay|fee)") and \
+       has(r"(held|link|returned|depot|customs fee|release)"):
+        add("delivery_fee",
+            "Parcel held until you pay a delivery or customs fee",
+            "Fake delivery fee")
+    if not no_fee and \
+       has(r"(job|position|employee|shortlisted|selected for)") and \
+       has(r"(pay|fee|deposit|gift card)") and \
+       has(r"(training|id card|fee|deposit|gift card|activate)"):
+        add("job_fee", "Asks you to pay a fee to start a job",
+            "Job fee scam")
+    if has(r"(crypto|bitcoin|btc|ethereum).{0,90}"
+           r"(double|guaranteed|no risk|profit)") or \
+       has(r"(double|guaranteed).{0,60}(crypto|bitcoin|btc)"):
+        add("crypto_double",
+            "Crypto that doubles, or guaranteed profit with no risk",
+            "Crypto doubling scam")
+    if has(r"(hi (mum|mom|dad)|new number|"
+           r"phone (was )?(stolen|broken|dropped|died))") and \
+       has(r"(send|need).{0,40}[$\u00a3\u20ac]\s?\d") and \
+       has(r"(dont (call|ring)|do not call|save (it|this)|urgent|"
+           r"old number)"):
+        add("new_number_money",
+            "'It's me, new number' — then asks for money urgently",
+            "Family emergency impersonation")
+    if not never_ask and has(r"\b(tax|irs|hmrc)\b") and \
+       has(r"(verify|social security|ssn|bank details)") and \
+       has(r"(refund|link|penalt|cancel)"):
+        add("tax_refund_verify",
+            "Tax refund held until you verify identity or bank details",
+            "Tax refund scam")
+    if has(r"(transfer|pay).{0,40}(first|full amount)") and \
+       has(r"(cant meet|cannot meet|interstate|abroad|post it|"
+           r"ship|mail it|wont meet)"):
+        add("transfer_first",
+            "Transfer the full amount first — no meeting, "
+            "item will be posted", "Marketplace seller scam")
+    if has(r"deposit") and \
+       has(r"(no viewing|no viewings|abroad|mail you the keys|"
+           r"keys by post|wire transfer)"):
+        add("rental_deposit",
+            "Deposit demanded before any viewing, keys by post",
+            "Rental deposit scam")
+    if has(r"gift card") and has(r"(pay|send|asking|buy|code)"):
+        add("gift_card", "Payment by gift card, or send the codes",
+            "Gift card payment scam")
+    if not never_ask and \
+       has(r"(send|share|read out|enter|tell).{0,40}"
+           r"(verification code|one.time code|\bpin\b|password)"):
+        add("share_code",
+            "Asks you to send or enter a verification code, "
+            "PIN or password", "Card frozen / verification code scam")
+    if not never_ask and \
+       has(r"(account|card|number).{0,70}"
+           r"(frozen|restricted|suspended|blocked|disconnected)") and \
+       has(r"(verify|link|code|click)"):
+        add("account_threat_link",
+            "Account frozen or restricted unless you verify "
+            "through a link",
+            "Bank impersonation / account verification")
+    if has(r"(dont tell|do not tell|dont contact|do not contact|"
+           r"deal only with me|dont (call|ring) (my )?old|"
+           r"keep (it|this) secret)"):
+        add("secrecy",
+            "Tells you to keep it secret or not contact anyone else",
+            "", points=1)
+    if has(r"(act fast|act now|another (buyer|tenant|person)|"
+           r"slots (close|available)|within 24 hours|"
+           r"in the next \d+ (hrs|hours)|right away|dont wait|"
+           r"urgent|immediately|\btoday\b)"):
+        add("urgency", "Pressure to act today, before someone else",
+            "", points=1)
+    return flags
 
 
 def _diff_tokens(text):
@@ -511,12 +674,12 @@ def _safe_label(value, limit=40):
 
 
 def family_warning(verdict, incoming, match=None, next_ask="",
-                   channel=""):
+                   channel="", flags=None):
     """Plain text a person can forward to a family group chat."""
     channel = _safe_label(channel)
     where = f" via {channel}" if channel else ""
     quoted = redact_for_forwarding(incoming)[:300]
-    if verdict == "no_match" or match is None:
+    if verdict == "no_match" or (match is None and not flags):
         return (
             "Family, please be careful. I checked a message I got"
             f"{where} and no known scam script matched it — but that "
@@ -526,6 +689,23 @@ def family_warning(verdict, incoming, match=None, next_ask="",
             "numbers inside a message like this. Check your bank app, "
             "or call the number on your card, yourself. If it asks for "
             "money, a code or a click, slow down and ask family first.")
+    if match is None and flags:
+        # Flagged by the patterns in the message itself, not by a
+        # script match — say exactly that, with our own plain labels
+        # (never text copied from the message).
+        labels = "; ".join(f["label"] for f in flags)
+        stamp = STAMPS[verdict]
+        return (
+            f"WARNING — {stamp}. Family, do not fall for this one.\n\n"
+            f"I got a message{where} and checked it: it has the "
+            f"classic scam red flags — {labels}.\n\n"
+            f'It said: "{quoted}"\n\n'
+            f"What they will likely ask next: {next_ask}\n\n"
+            "Do not click any link in it, do not reply, do not send "
+            "money or any code. If you are worried about your account, "
+            "open your bank app yourself or call the number on your "
+            "card — never a number from the message. Please forward "
+            "this so nobody in the family falls for it.")
     category = _safe_label(match.get("category"), limit=60) \
         or "known scam script"
     seeded = (" (seeded template in the checker, labelled as such)"
@@ -546,7 +726,7 @@ def family_warning(verdict, incoming, match=None, next_ask="",
         "family falls for it.")
 
 
-def build_forensics(incoming, match, verdict, channel=""):
+def build_forensics(incoming, match, verdict, channel="", flags=None):
     """The evidence panel for a matched message."""
     diff = diff_scripts(incoming, match["text"])
     next_ask = predicted_next_ask(match.get("category", ""), match["text"])
@@ -559,6 +739,31 @@ def build_forensics(incoming, match, verdict, channel=""):
         "predicted_next_ask": next_ask,
         "family_warning": family_warning(verdict, incoming, match,
                                          next_ask, channel),
+        "red_flags": flags or [],
+        "basis": "script match",
+    }
+
+
+def build_flag_forensics(incoming, flags, verdict, channel="",
+                         nearest_percent=None):
+    """Evidence when the red flags in the message stamp it but no
+    known script is close: show the flags, never dress the nearest
+    unrelated script up as 'the original'."""
+    strong = [f for f in flags if f["points"] >= 2]
+    category = strong[0]["category"] if strong else "Known scam pattern"
+    next_ask = predicted_next_ask(category, incoming)
+    return {
+        "original_script": None,
+        "category": category,
+        "seed": False,
+        "percent": nearest_percent,
+        "diff": None,
+        "predicted_next_ask": next_ask,
+        "family_warning": family_warning(verdict, incoming, None,
+                                         next_ask, channel,
+                                         flags=flags),
+        "red_flags": flags,
+        "basis": "red flags in the message",
     }
 
 
@@ -675,7 +880,12 @@ def evidence():
         "app": "is-it-a-scam",
         "pitch": "Fake-alert forensics: paste a suspicious bank alert or "
                  "text message; Pinecone matches it against known scam "
-                 "scripts, then it shows the original script, a diff of "
+                 "scripts and the message is checked for classic scam "
+                 "red flags (refund-the-excess, parcel fee, job fee, "
+                 "crypto doubling, hi-mum new number, tax-refund "
+                 "verify, transfer-first seller, deposit-before-"
+                 "viewing, gift-card codes), then it shows the "
+                 "original script, a diff of "
                  "what the scammer changed, the predicted next ask, and a "
                  "forwardable family warning. Stamps: SCAM MATCH, "
                  "SUSPICIOUS, or NO MATCH FOUND — still verify. It never "
@@ -1232,6 +1442,21 @@ def check_message(text, top_k=3, channel=""):
         verdict = "suspicious"
     else:
         verdict = "no_match"
+    # Red flags in the message itself: realistic detail dilutes the
+    # embedding, so a classic pattern stamps even when no script is
+    # close. Reassurance only cancels an embedding-only SUSPICIOUS
+    # with no red flags at all — never a flagged message.
+    flags = red_flags(text)
+    flag_points = sum(f["points"] for f in flags)
+    reassurance = reassurance_signals(text)
+    if flag_points >= 3:
+        verdict = "scam"
+    elif flag_points >= 2 and verdict == "no_match":
+        verdict = "suspicious"
+    elif verdict == "suspicious" and flag_points <= 1 and reassurance:
+        # Weak pressure words alone ("today") do not block this;
+        # any strong pattern (2+ points) does.
+        verdict = "no_match"
 
     for m in matches:
         m["percent"] = max(0, min(100, round(m["score"] * 100)))
@@ -1239,8 +1464,25 @@ def check_message(text, top_k=3, channel=""):
 
     channel = (channel or "").strip()[:80]
     best_match = matches[0] if matches else None
-    if verdict in ("scam", "suspicious") and best_match:
-        forensics = build_forensics(text, best_match, verdict, channel)
+    # A diff is only honest evidence when the matched script is the
+    # same family the red flags found (or the embedding alone is
+    # over the scam line). Otherwise — tax refund diffed against a
+    # fake bank alert — show the flags, not a misleading original.
+    strong_cats = {f["category"] for f in flags if f["points"] >= 2}
+    script_is_evidence = bool(best_match) and (
+        best_match["score"] >= thresholds["scam"] or
+        (best_match["score"] >= thresholds["suspicious"] and
+         (not strong_cats or
+          best_match.get("category") in strong_cats)))
+    if verdict in ("scam", "suspicious") and script_is_evidence:
+        forensics = build_forensics(text, best_match, verdict, channel,
+                                    flags=flags)
+        next_ask = forensics["predicted_next_ask"]
+        warning_text = forensics["family_warning"]
+    elif verdict in ("scam", "suspicious") and flags:
+        forensics = build_flag_forensics(
+            text, flags, verdict, channel,
+            nearest_percent=best_match["percent"] if best_match else None)
         next_ask = forensics["predicted_next_ask"]
         warning_text = forensics["family_warning"]
     else:
@@ -1270,6 +1512,9 @@ def check_message(text, top_k=3, channel=""):
             "local hashing fallback (no Pinecone connector)"
         ),
         "thresholds": thresholds,
+        "red_flags": flags,
+        "flag_points": flag_points,
+        "reassurance": reassurance,
         "matches": matches,
         "warning": warning,
     }
@@ -2140,8 +2385,8 @@ function animatePrice(el, from, to){
 function verdictHtml(r){
   const best = r.matches && r.matches[0];
   const heads = {
-    scam: "Stop. Don't click, don't reply, don't send money. This matches a known scam script — the evidence is on the Forensics page.",
-    suspicious: "Slow down. This resembles a known scam script. Verify through your bank app or a number you already trust, not anything in the message. The evidence is on the Forensics page.",
+    scam: "Stop. Don't click, don't reply, don't send money. This matches a known scam pattern — the evidence is on the Forensics page.",
+    suspicious: "Slow down. This resembles a known scam pattern. Verify through your bank app or a number you already trust, not anything in the message. The evidence is on the Forensics page.",
     no_match: "NO MATCH FOUND — STILL VERIFY. No known scam script in memory matches this. That does not mean it is safe: new scripts appear every week. If it asks for money, a code or a click, verify it yourself first."
   };
   const mark = r.verdict === "no_match" ? "?" : "!";
@@ -2151,15 +2396,27 @@ function verdictHtml(r){
     <p>${heads[r.verdict]}</p>`;
   if(r.channel)
     html += `<p class="channel">Arrived via: ${esc(r.channel)}</p>`;
-  if(r.forensics && best){
+  const flagList = (r.red_flags && r.red_flags.length && r.verdict !== "no_match")
+    ? `<p class="channel"><strong>Red flags in the message itself:</strong><br>` +
+      r.red_flags.map(f => "• " + esc(f.label)).join("<br>") + `</p>` : "";
+  if(r.forensics && r.forensics.basis === "red flags in the message"){
+    html += flagList;
+    if(best) html += `<p class="channel">No known script in memory is
+      close to this one (nearest is only ${best.percent}% similar) —
+      the red flags above are what stamped it.</p>`;
+  } else if(r.forensics && best){
     html += `<div class="bar"><i data-pct="${best.percent}"></i></div>
       <p><span class="pct">${best.percent}%</span> match<br>
-      <span class="match-note">${receipt(best)}<br>(${esc(r.embedding)})</span></p>`;
+      <span class="match-note">${receipt(best)}<br>(${esc(r.embedding)})</span></p>` + flagList;
   } else if(best){
     html += `<p class="channel">Nearest known script is only
       ${best.percent}% similar (${receipt(best)}) — below the warning
       line, and still not proof of anything.</p>`;
   }
+  if(r.verdict === "no_match" && r.reassurance && r.reassurance.length)
+    html += `<p class="channel">In its favour: ` +
+      r.reassurance.map(esc).join("; ").toLowerCase() +
+      `. Still verify it yourself.</p>`;
   html += `</div>`;
   if(r.warning) html += `<div class="warn">${esc(r.warning)}</div>`;
   return html;
@@ -2183,6 +2440,21 @@ function forensicsHtml(r){
       <p>No script in memory matched, so there is no original to diff
          against. That does not mean the message is safe — still
          verify it yourself.</p></div>`;
+  }
+  if(!f.diff){
+    return `<div class="flat-row" style="--d:.05s">
+      <h3>1. Why this was flagged</h3>
+      <p>No known script in memory is close to this message, so there
+         is no original to diff against. The stamp comes from the
+         classic scam red flags in the message itself:</p>
+      ${(f.red_flags||[]).map(x =>
+        `<p><strong>• ${esc(x.label)}</strong></p>`).join("")}
+    </div>
+    <div class="flat-row" style="--d:.12s">
+      <h3>2. What they will likely ask next</h3>
+      <div class="nextask">${esc(f.predicted_next_ask)}
+        <div class="note">Prediction from this scam pattern, not a certainty.</div></div>
+    </div>`;
   }
   const d = f.diff;
   return `<div class="flat-row" style="--d:.05s">
@@ -2251,7 +2523,8 @@ CHECK_BODY = r"""
   <h1>Is It a Scam?</h1>
   <p class="pitch">Paste the suspicious message before you click,
      reply or send. Is It a Scam? checks it against known scam scripts
-     in Pinecone and shows you the evidence.</p>
+     in Pinecone, and for the classic red flags in the message itself,
+     and shows you the evidence.</p>
   <p class="sub">Fake payment alerts, card-frozen messages, delivery-fee
      texts, marketplace seller scams, job-fee scams, crypto doubling,
      "it's me, send money" — the scripts repeat with small word
@@ -2331,9 +2604,11 @@ function showResult(r, text, scroll=true){
   if(saveBtn) saveBtn.onclick = () => busy(saveBtn, async () => {
     try{
       const best = r.matches && r.matches[0];
+      const cat = (r.forensics && r.forensics.category) ||
+        (best ? best.category : "");
       const out = await api("/api/scripts",{method:"POST",
         headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({text, category: best ? best.category : ""})});
+        body:JSON.stringify({text, category: cat})});
       $("saveNote").textContent = "In memory now ("+out.mode+
         " mode). The next reworded version gets stamped.";
       saveBtn.disabled = true;
