@@ -1057,3 +1057,83 @@ class NormalUserRoundTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class FreshPersonaRoundTest(unittest.TestCase):
+    """Phase-1 cold round, 2027-01-01: four fresh normal-user
+    personas (simulated, labelled as such) pasted their own messages
+    live — none from the demo seeds. Eight new-family scams mostly
+    stamped NO MATCH (utility shutoff, grandparent bail, CashApp-
+    first seller, toll link, scholarship fee, rental keys, supplier
+    bank change, overpaid cheque) and a legit university notice
+    stamped SUSPICIOUS for saying it never asks for gift cards."""
+
+    def setUp(self):
+        app.reset_store(seed=True)
+
+    def test_fresh_persona_scams_stamp_scam_match(self):
+        for text in [
+            "This is Ohio Edison disconnect team. Your power will be "
+            "cut off in 45 minutes unless you pay $287.19 right now. "
+            "Do not pay online, call this number and pay by Zelle or "
+            "gift card to stop the shutoff today.",
+            "Grandma its Tyler, please dont tell Mom. I was in a car "
+            "crash and the police have me. I need $2,800 bail money "
+            "wired today or I stay in jail tonight. My lawyer will "
+            "call you, just do what he says and keep this secret.",
+            "Bro PS5 is yours for $280 if you lock it in now, my "
+            "cousin is about to buy it. Im out of town til next week "
+            "so I cant meet up. CashApp me the full amount first and "
+            "Ill ship it tomorrow morning with tracking, trust me",
+            "TxTag: You have an unpaid toll balance of $6.75. Pay "
+            "within 12 hours at txtag-pay-8821.top to avoid a $75 "
+            "late fee and license suspension. Enter your card "
+            "details to settle now.",
+            "Dear Linh, you have been awarded the Global Scholars "
+            "Award of $4,000. To release your scholarship funds, pay "
+            "the $120 disbursement fee by e-transfer today and send "
+            "a photo of your ID and bank details.",
+            "Hi Linh, room near campus $650 all included, way below "
+            "market because I need someone fast. Im overseas so you "
+            "cant see it first. Send first and last month by wire "
+            "today and Ill courier the keys, another student is "
+            "ready to pay.",
+            "Hi Tom, accounts team here. We changed banks, please "
+            "update our details and pay invoice 4419 ($3,860) to the "
+            "new account today, its overdue. Dont call the old "
+            "number, just email me here if theres a problem. Keep "
+            "it between us until finance confirms.",
+            "Hello, I mailed a cashiers cheque for $2,000 for the "
+            "wedding cake deposit, my assistant overpaid by $1,400. "
+            "Please wire the difference back today and keep $200 "
+            "for your trouble, the cheque will clear tomorrow.",
+        ]:
+            r = app.check_message(text)
+            self.assertEqual(r["stamp"], "SCAM MATCH", text)
+            self.assertGreaterEqual(r["flag_points"], 3, text)
+            self.assertNotIn("LOOKS " + "CLEAN",
+                             json.dumps(r).upper())
+
+    def test_fresh_persona_legit_stays_no_match(self):
+        for text in [
+            "CVS Pharmacy: Margaret, your prescription refill is "
+            "ready for pickup at the Main Street store. It will be "
+            "held until Sunday. No payment is due until pickup. "
+            "Questions? Call the number on your prescription label.",
+            "Hi Diego, its Carla from dispatch. Your route tomorrow "
+            "starts 6:30am at the depot, van 14. Bring your badge. "
+            "No changes to pay, overtime approved for Saturday if "
+            "you want it.",
+            "University of Toronto: Linh, your winter tuition "
+            "balance is $1,240 due Feb 1. View it in ACORN, the "
+            "student portal you already use. We never ask for "
+            "payment by gift card or e-transfer to a personal "
+            "account.",
+            "Hi Tom, Sunrise Flour invoice 4420 for $612 is due "
+            "Jan 15 on your usual terms. View and pay it in the "
+            "supplier portal you already use, or call us on the "
+            "number printed on your delivery notes.",
+        ]:
+            r = app.check_message(text)
+            self.assertEqual(r["stamp"], "NO MATCH FOUND", text)
+            self.assertTrue(r["still_verify"], text)

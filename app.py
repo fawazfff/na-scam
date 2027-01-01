@@ -308,6 +308,32 @@ NEXT_ASK_RULES = [
      "They will likely ask for the gift-card codes next — once the "
      "codes are read out, the money is gone and cannot be refunded. "
      "No real employer, bank or official is paid in gift cards."),
+    (("utility shutoff", "disconnect"),
+     "They will likely keep you on the phone and demand payment by "
+     "Zelle, wire or gift card, because those cannot be reversed. A "
+     "real utility does not cut you off in under an hour or refuse "
+     "its normal payment channels — hang up and call the number on "
+     "your bill yourself."),
+    (("toll",),
+     "They will likely ask for your card details on a lookalike site, "
+     "then small test charges follow. A toll agency does not collect "
+     "by a texted link with a same-day suspension threat — check "
+     "through the agency site you type yourself."),
+    (("scholarship", "advance fee", "prize fee"),
+     "They will likely invent another release or documentation fee "
+     "next, and no money will arrive. A real scholarship, grant or "
+     "prize does not charge you a fee, by e-transfer to a person, "
+     "before paying out."),
+    (("supplier bank", "bank-detail change", "invoice fraud"),
+     "They will likely press you to pay before anyone checks, then "
+     "the real supplier will ask why their invoice is unpaid. Call "
+     "the supplier on a number you already had — never one in the "
+     "message — and confirm any bank change out loud before paying."),
+    (("grandparent", "bail"),
+     "They will likely put a fake lawyer or officer on to keep the "
+     "pressure on and beg you not to tell family. Hang up and call "
+     "your grandchild, or their parents, on the number you already "
+     "have before sending anything."),
     (("mobile account", "identity verification"),
      "They will likely push you to open the link and enter your "
      "identity documents, password or verification code next. Your "
@@ -369,6 +395,9 @@ def reassurance_signals(text):
         ("Says they never ask for a PIN, code or password",
          r"never ask(s|ed)? (you )?for (your )?"
          r"(pin|code|password|bank details)"),
+        ("Says they never ask for gift-card or personal-account payment",
+         r"never ask(s|ed)? for payment by (gift card|e-transfer|"
+         r"wire|zelle|venmo|cash ?app)"),
         ("Says no action is needed",
          r"no action (is )?(needed|required)"),
         ("Tells you to type the official address yourself",
@@ -388,7 +417,7 @@ def red_flags(text):
     t = _norm_text(text)
     reassured = reassurance_signals(text)
     no_fee = any("no fee" in r for r in reassured)
-    never_ask = any("never ask" in r for r in reassured)
+    never_ask = any("PIN" in r for r in reassured)
     flags = []
 
     def add(fid, label, category, points=2):
@@ -398,10 +427,51 @@ def red_flags(text):
     def has(pat):
         return bool(re.search(pat, t))
 
+    if has(r"(power|electric|electricity|water|gas|utility).{0,60}"
+           r"(cut off|disconnect|shut ?off|shutoff|turn(ed)? off)") and \
+       has(r"(pay|zelle|wire|gift card|right now|minutes|today)"):
+        add("utility_shutoff",
+            "Power or water cut off within the hour unless you pay "
+            "right now, by Zelle, wire or gift card",
+            "Utility shutoff scam")
+    if has(r"(grandma|grandpa|grandmother|grandfather|nana)") and \
+       has(r"(bail|jail|police|lawyer|car crash|accident)") and \
+       has(r"(wire|send|money|[$\u00a3\u20ac]\s?\d)"):
+        add("grandparent_bail",
+            "Grandchild in trouble, bail money wired today, "
+            "keep it secret from family",
+            "Grandparent bail scam")
+    if has(r"\b(toll|txtag|e-zpass|ezpass|sunpass)\b") and \
+       has(r"(unpaid|balance|pay|fee)") and \
+       has(r"(link|\.top|\.xyz|card details|suspension|late fee|"
+           r"within \d+ hours)"):
+        add("toll_fee",
+            "Unpaid toll collected through a texted link, with a "
+            "late-fee or suspension threat", "Fake toll fee")
+    if not no_fee and \
+       has(r"(scholarship|grant|award|prize|lottery|inheritance)") and \
+       has(r"(pay|fee|e-transfer|wire)") and \
+       has(r"(release|claim|disbursement|processing|activate|"
+           r"before|today)"):
+        add("advance_fee",
+            "Scholarship, grant or prize held until you pay a "
+            "release or disbursement fee", "Scholarship advance fee scam")
+    if has(r"(changed banks|new account|update (our|your|the) "
+           r"(bank|payment) details|bank details have changed)") and \
+       has(r"(pay|invoice|transfer)") and \
+       has(r"(dont call|do not call|overdue|today|new account|"
+           r"keep it between us)"):
+        add("supplier_bank_change",
+            "Supplier suddenly changed banks — pay the invoice to "
+            "a new account, do not call to check",
+            "Supplier bank-detail change scam")
     if has(r"(refund|return|send back|reverse).{0,40}"
            r"(excess|extra|too much|mistake|overpaid)") or \
        has(r"(sent|paid).{0,30}(too much|by mistake).{0,80}"
-           r"(refund|return|send)"):
+           r"(refund|return|send)") or \
+       has(r"(overpaid|overpay).{0,90}"
+           r"(wire|send|refund|return)") or \
+       has(r"(wire|send).{0,40}(difference|extra).{0,20}back"):
         add("refund_excess",
             "Asks you to refund an 'excess' payment sent by mistake",
             "Fake bank / payment alert")
@@ -437,19 +507,27 @@ def red_flags(text):
         add("tax_refund_verify",
             "Tax refund held until you verify identity or bank details",
             "Tax refund scam")
-    if has(r"(transfer|pay).{0,40}(first|full amount)") and \
+    if has(r"(transfer|pay|cash ?app|venmo|zelle|wire|send)"
+           r".{0,50}(first|full amount|in full)") and \
        has(r"(cant meet|cannot meet|interstate|abroad|post it|"
-           r"ship|mail it|wont meet)"):
+           r"ship|mail it|wont meet|out of town|overseas|"
+           r"cant see|cannot see)"):
         add("transfer_first",
             "Transfer the full amount first — no meeting, "
             "item will be posted", "Marketplace seller scam")
-    if has(r"deposit") and \
-       has(r"(no viewing|no viewings|abroad|mail you the keys|"
-           r"keys by post|wire transfer)"):
+    if (has(r"deposit") and
+        has(r"(no viewing|no viewings|abroad|mail you the keys|"
+            r"keys by post|wire transfer)")) or \
+       (has(r"(room|flat|apartment|house|rent)") and
+        has(r"(cant see|cannot see|no viewing|overseas|abroad)") and
+        has(r"(wire|send|deposit|first and last|keys)")) or \
+       has(r"(courier|mail|post).{0,20}(the )?keys"):
         add("rental_deposit",
             "Deposit demanded before any viewing, keys by post",
             "Rental deposit scam")
-    if has(r"gift card") and has(r"(pay|send|asking|buy|code)"):
+    if not never_ask and \
+       not has(r"never ask.{0,40}gift card") and \
+       has(r"gift card") and has(r"(pay|send|asking|buy|code)"):
         add("gift_card", "Payment by gift card, or send the codes",
             "Gift card payment scam")
     if not never_ask and \
@@ -473,9 +551,11 @@ def red_flags(text):
             "Tells you to keep it secret or not contact anyone else",
             "", points=1)
     if has(r"(act fast|act now|another (buyer|tenant|person)|"
-           r"slots (close|available)|within 24 hours|"
+           r"slots (close|available)|within \d+ (hours|minutes)|"
            r"in the next \d+ (hrs|hours)|right away|dont wait|"
-           r"urgent|immediately|\btoday\b)"):
+           r"urgent|immediately|\btoday\b|lock it in|about to buy|"
+           r"someone else is (keen|interested|ready)|"
+           r"another (student|person) is ready)"):
         add("urgency", "Pressure to act today, before someone else",
             "", points=1)
     return flags
@@ -884,7 +964,9 @@ def evidence():
                  "red flags (refund-the-excess, parcel fee, job fee, "
                  "crypto doubling, hi-mum new number, tax-refund "
                  "verify, transfer-first seller, deposit-before-"
-                 "viewing, gift-card codes), then it shows the "
+                 "viewing, gift-card codes, utility shutoff, grandparent "
+                 "bail, toll link, scholarship advance fee, supplier "
+                 "bank-detail change, overpaid cheque), then it shows the "
                  "original script, a diff of "
                  "what the scammer changed, the predicted next ask, and a "
                  "forwardable family warning. Stamps: SCAM MATCH, "

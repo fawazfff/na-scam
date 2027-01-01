@@ -205,6 +205,8 @@ Stamp by score:  ≥ 0.50 SCAM MATCH · 0.40–0.50 SUSPICIOUS
       ≥2 at least SUSPICIOUS): refund-the-excess, parcel fee, job
       fee, crypto doubling, hi-mum new number, tax-refund verify,
       transfer-first seller, deposit-before-viewing, gift-card codes,
+      utility shutoff, grandparent bail, toll link, scholarship
+      advance fee, supplier bank-detail change, overpaid cheque,
       code-sharing, frozen-account link. Added 2027-01-01 after a
       simulated normal-user round: eight realistic scams with names/
       amounts/small talk scored only 30–48% (detail dilutes the
@@ -251,7 +253,7 @@ cd deja-vu          # rename to is-it-a-scam for the repo
 
 - `SEED_DEMO=0 ./start.sh` — start with an empty memory.
 - `PORT=9000 ./start.sh` — different port (default 8080).
-- Tests: `python3 -m unittest -v` (50 tests, no network, Pinecone faked).
+- Tests: `python3 -m unittest -v` (53 tests, no network, Pinecone faked).
 
 Smoke test:
 
@@ -388,7 +390,7 @@ stamp, the original script and the diff are the point.
 - `app.py` — the whole app (server, Pinecone gateway client, local
   fallback embedding, forensics diff/next-ask/warning, integrated
   Last Price haggle module, UI), stdlib only
-- `test_app.py` — 50 tests: stamps incl. NO MATCH FOUND, seeded
+- `test_app.py` — 53 tests: stamps incl. NO MATCH FOUND, seeded
   labelling, every seeded script catching its rewording, diff
   added/removed/changed, next ask per family, family-warning
   redaction, no safe verdict anywhere, pinned seeded ids + reseed
