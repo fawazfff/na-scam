@@ -2123,8 +2123,7 @@ PAGE_CSS = r"""
   @keyframes vt-in{from{opacity:0;transform:translateY(10px)}}
   @keyframes rise{from{opacity:0;transform:translateY(14px)}
                   to{opacity:1;transform:none}}
-  main{max-width:720px;margin:0 auto;padding:26px 16px 64px}
-  main.page-check{max-width:1140px}
+  main{max-width:1240px;margin:0 auto;padding:26px 16px 64px}
   main>*{animation:rise .45s cubic-bezier(.2,.8,.3,1) both;
          animation-delay:var(--d,0s)}
   ::selection{background:var(--marker);color:var(--ink)}
@@ -2132,7 +2131,7 @@ PAGE_CSS = r"""
   /* Header: lab nameplate + case-file tabs */
   header{position:sticky;top:0;z-index:30;
          background:rgba(23,19,16,.96);border-bottom:2px solid var(--red)}
-  .navwrap{max-width:1140px;margin:0 auto;padding:12px 16px 0;
+  .navwrap{max-width:1240px;margin:0 auto;padding:12px 16px 0;
            display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 28px}
   .brand{display:flex;align-items:center;gap:11px;text-decoration:none;
          color:var(--paper);font-family:var(--serif);font-weight:700;
@@ -2513,6 +2512,96 @@ PAGE_CSS = r"""
     .bubble textarea{min-height:96px}
     #result,#content,#haggleBox,#haggleResult{scroll-margin-top:172px}
   }
+
+  /* ---- Desktop / tablet: use the board, not a phone column ---- */
+  .haggle-controls,.add-card{padding:22px 20px 20px;position:relative;margin-top:16px}
+  .diff-pair{display:grid;grid-template-columns:1fr;gap:0}
+  @media (min-width:861px){
+    main{padding:36px 32px 76px}
+    .navwrap{padding:14px 32px 0}
+    .brand{font-size:26px}
+    nav a{padding:14px 18px 13px;font-size:13px}
+    h1{font-size:48px;max-width:26ch}
+    .page-check h1{font-size:54px;max-width:17ch}
+    .pitch{font-size:18px}
+    /* Check: problem + Exhibit A left, analysed board right */
+    .hero{grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);
+          gap:46px;align-items:start;margin-top:4px}
+    .hero-left .exhibit{margin-top:28px}
+    .board-card{position:sticky;top:108px;margin-top:44px;
+                transform:rotate(-1.1deg)}
+    .board-card:hover{transform:rotate(-.4deg)}
+    .bubble textarea{min-height:132px}
+    /* Result: verdict left, next move right */
+    #result{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);
+            gap:22px;align-items:start}
+    #result>*{margin-top:0}
+    #result>.row,#result>.warn,#result>.scanning,#result>p{grid-column:1/-1}
+    /* Three stamps across */
+    .legend{display:grid;grid-template-columns:repeat(3,1fr);padding:0}
+    .legend .row-item{flex-direction:column;align-items:flex-start;gap:12px;
+          padding:20px;border-bottom:none;border-right:1px dashed var(--line)}
+    .legend .row-item:last-child{border-right:none}
+    .legend .stamp{min-width:0}
+    .safety{columns:2;column-gap:38px;padding:20px 22px}
+    .next-steps{grid-template-columns:repeat(4,1fr);gap:18px}
+    /* Forensics / warning: case cards in a grid, diff side by side */
+    .page-forensics #content,.page-warning #content{
+          display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+          gap:22px;align-items:start;margin-top:26px}
+    .page-forensics #content>*,.page-warning #content>*{margin-top:0}
+    .page-forensics #content>.diff-row,
+    .page-forensics #content>.empty,.page-warning #content>.empty,
+    .page-forensics #content>.warn,.page-warning #content>.warn{
+          grid-column:1/-1}
+    .diff-pair{grid-template-columns:1fr 1fr;gap:18px;margin-top:12px}
+    .diff-pair .diffbox{margin-top:0}
+    .fridge{display:grid;grid-template-columns:1fr 1fr;gap:4px 34px}
+    .fridge .case-label,.fridge h3{grid-column:1/-1}
+    /* Haggle: controls left, transcript + risk right */
+    .haggle-grid{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);
+          gap:26px;align-items:start;margin-top:8px}
+    .haggle-controls{margin-top:16px}
+    .haggle-side .flat-row,.haggle-side .verdict{margin-top:16px}
+    .signals-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 26px}
+    /* Evidence: brain cards side by side, scripts as index-card grid */
+    #brain{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+           gap:22px;align-items:start;margin-top:26px}
+    #brain>*{margin-top:0}
+    #brain>details,#brain>.scanning,#brain>.warn{grid-column:1/-1}
+    .add-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);
+           gap:26px;align-items:start}
+    .add-card{margin-top:6px}
+    #list{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;
+          align-items:start}
+    #list .script{margin-bottom:0;height:100%}
+    #list .script:nth-child(3n+2){transform:rotate(.5deg)}
+    #list .script:nth-child(3n){transform:rotate(-.5deg)}
+    .empty .row{max-width:760px}
+    .pitch,.sub{max-width:74ch}
+  }
+  /* Tablet (incl. 1024): same board, tighter columns */
+  @media (min-width:861px) and (max-width:1100px){
+    main{padding:30px 24px 64px}
+    .navwrap{padding:12px 24px 0}
+    nav a{padding:13px 12px 12px;font-size:12px;letter-spacing:.8px}
+    h1{font-size:40px} .page-check h1{font-size:43px}
+    .hero{gap:30px}
+    .board-card{margin-top:36px}
+    .next-steps{grid-template-columns:1fr 1fr}
+    #list{grid-template-columns:1fr 1fr}
+    .legend .stamp{font-size:11.5px;letter-spacing:1.6px;padding:6px 10px 5px}
+    .legend .row-item{padding:16px}
+    .signals-grid{grid-template-columns:1fr}
+  }
+  /* Small tablet: widen, but stack the hero */
+  @media (min-width:701px) and (max-width:860px){
+    main{padding:28px 24px 64px}
+    h1{font-size:40px}
+    .next-steps{grid-template-columns:1fr 1fr}
+    #list{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+    #list .script{margin-bottom:0;height:100%}
+  }
   @media (prefers-reduced-motion:reduce){
     *,*::before,*::after{animation:none!important;
       transition:none!important;scroll-behavior:auto!important}
@@ -2692,14 +2781,16 @@ function forensicsHtml(r){
       <div class="original"><div>“${esc(f.original_script)}”</div>
         <div class="when">${receipt(best)}</div></div>
     </div>
-    <div class="flat-row" style="--d:.12s">
+    <div class="flat-row diff-row" style="--d:.12s">
       <span class="case-label">Exhibit 2 — the diff</span>
       <h3>What the scammer changed</h3>
       <p>${esc(d.summary)}</p>
+      <div class="diff-pair">
       <div class="diffbox"><span class="lbl">YOUR MESSAGE — ADDED / CHANGED HIGHLIGHTED</span>
         ${segmentsHtml(d.segments_incoming)}</div>
       <div class="diffbox"><span class="lbl">ORIGINAL SCRIPT — REMOVED / CHANGED HIGHLIGHTED</span>
         ${segmentsHtml(d.segments_original)}</div>
+      </div>
       <p class="legend-diff"><mark class="added">added by scammer</mark>
         <mark class="removed">dropped from original</mark>
         <mark class="changed">swapped wording</mark> · plain text = kept word for word</p>
@@ -2758,6 +2849,8 @@ async function footerBrain(){
 """
 
 CHECK_BODY = r"""
+  <div class="hero">
+   <div class="hero-left">
   <span class="case-label on-dark">Scam forensics lab — case file open</span>
   <h1>Your mum just got a <span class="hl">fake bank alert</span>.
       She's about to send the money.</h1>
@@ -2765,8 +2858,6 @@ CHECK_BODY = r"""
      <strong>known scam scripts in Pinecone</strong>, show exactly what
      the scammer changed, predict what they'll ask next — and stamp it
      before anyone clicks, replies or pays.</p>
-
-  <div class="hero">
     <section class="paper exhibit" aria-label="Check a message">
       <span class="tape"></span>
       <span class="case-label">Exhibit A — the message</span>
@@ -2790,6 +2881,7 @@ CHECK_BODY = r"""
         </div>
       </div>
     </section>
+   </div>
 
     <section class="paper board-card" aria-label="Example already analysed">
       <span class="pin"></span>
@@ -2963,7 +3055,7 @@ WARNING_BODY = r"""
      copy. Links, account numbers and codes are stripped out, so the
      warning cannot spread the scam.</p>
   <div id="content" aria-live="polite"></div>
-  <div class="flat-row">
+  <div class="flat-row fridge">
     <span class="case-label">Pinned to the fridge</span>
     <h3>Tell them this too</h3>
     <p>· Never click a link or call a number inside a suspicious message.</p>
@@ -3039,6 +3131,10 @@ HAGGLE_BODY = r"""
   <p class="count" id="haggleMode">Typed haggle (demo fallback) —
      Deepgram voice when the Deepgram connector is live.</p>
   <div id="combinedChip"></div>
+  <div class="haggle-grid">
+   <section class="paper haggle-controls" aria-label="Haggle controls">
+    <span class="tape"></span>
+    <span class="case-label">The listing — phone, $450</span>
   <label for="haggleItem">What is the seller selling?</label>
   <select id="haggleItem">
     <option value="phone">Phone — seller asks $450</option>
@@ -3047,7 +3143,6 @@ HAGGLE_BODY = r"""
   <div class="row">
     <button type="button" id="haggleStart" class="secondary">Start haggling with the seller</button>
   </div>
-  <div id="haggleBox" aria-live="polite"></div>
   <label for="haggleText">Your haggle
     <span class="opt">(typed demo fallback — try an offer like $300, or ask for escrow)</span></label>
   <div class="bubble">
@@ -3059,7 +3154,28 @@ HAGGLE_BODY = r"""
     <button type="button" id="haggleSend">Haggle</button>
     <button type="button" id="haggleDeal" class="secondary">Deal — show me the risk</button>
   </div>
-  <div id="haggleResult" aria-live="polite"></div>
+   </section>
+   <div class="haggle-side">
+    <div id="haggleBox" aria-live="polite">
+      <div class="flat-row haggle-empty">
+        <span class="pin"></span>
+        <span class="case-label">Transcript — pinned here</span>
+        <h3>The seller's replies land on this side of the board</h3>
+        <p>Start haggling, offer around $300, then ask for escrow or
+           pay on delivery. How fast the price drops, whether safe
+           payment is refused, and the pressure tactics all get
+           pinned up here as evidence.</p>
+        <ul class="flags">
+          <li>Price drops too fast</li>
+          <li>Refuses escrow / safe payment</li>
+          <li>Pressure tactics</li>
+          <li>Price too good to be true</li>
+        </ul>
+      </div>
+    </div>
+    <div id="haggleResult" aria-live="polite"></div>
+   </div>
+  </div>
   <div class="row">
     <a class="btn secondary" href="/">Check the seller's message first</a>
     <a class="btn secondary" href="/evidence">Evidence</a>
@@ -3115,7 +3231,8 @@ function showHaggle(r){
     </div>
     <div class="flat-row" style="--d:.1s">
       <span class="case-label">Behaviour on record</span>
-      <h3>Seller behaviour signals</h3>${signals}</div>`;
+      <h3>Seller behaviour signals</h3>
+      <div class="signals-grid">${signals}</div></div>`;
 }
 async function haggleCall(path, payload){
   payload.message_text = store("message") || "";
@@ -3182,18 +3299,28 @@ EVIDENCE_BODY = r"""
   <p class="count">Got one that isn't in memory yet? Paste it, name the
      category, and the next person who gets a reworded version gets
      warned. Remove real account and phone numbers first.</p>
+  <div class="add-grid">
+   <section class="paper add-card" aria-label="Paste a scam script">
+    <span class="tape"></span>
+    <span class="case-label">New exhibit</span>
   <label for="newScript">The scam script</label>
   <div class="bubble">
     <textarea id="newScript"
       placeholder="e.g. Your parcel is held, pay the $18 delivery fee through this link today"></textarea>
   </div>
   <p class="count-note" id="newScriptCount"></p>
+   </section>
+   <section class="paper add-card" aria-label="File the script">
+    <span class="pin"></span>
+    <span class="case-label">File it</span>
   <label for="category">Scam category</label>
   <input type="text" id="category" placeholder="e.g. Fake bank / payment alert">
   <div class="row">
     <button type="button" id="save" class="secondary">Add this script to memory</button>
   </div>
   <div id="saveResult" aria-live="polite"></div>
+   </section>
+  </div>
 
   <h2>Known scam scripts in memory</h2>
   <p class="count" id="count"></p>
