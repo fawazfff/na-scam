@@ -35,10 +35,18 @@ SCAM MATCH rubber stamp, the matched script family, and the
 predicted next ask — with a one-tap button to run that example
 through the lab yourself.
 
-Everything sits on a dark evidence board: newsprint case-file
-cards with pins and tape, red string, serif headlines, monospace
-transcripts and labels, hard offset shadows, and stamped buttons
-with real press feedback. Checking shows scanning steps ticking
+Everything sits on a full-bleed corkboard in a wood frame, copied
+from the Pinterest evidence-board refs: a street-map centre sheet,
+the paste box as a pinned sheet of ruled paper slightly rotated,
+the analysed example as newspaper clippings joined by actual red
+string (SVG lines between pins), yellow sticky notes for the next
+ask and the family warning, marker highlights, a fingerprint
+clipping and #1 / #3 sticky tags. Type is Special Elite
+(typewriter headlines and stamps), Newsreader (newspaper-column
+transcripts and diffs), Archivo (buttons) and Caveat (handwritten
+tags), self-hosted as latin woff2 served by the app itself so the
+board never falls back to a default serif. Hard offset shadows and
+stamped buttons with real press feedback throughout. Checking shows scanning steps ticking
 off while Pinecone matches (read the message, match against known
 scripts, check red flags, diff against the original). Verdicts are
 rubber stamps — SCAM MATCH in red, SUSPICIOUS in amber, NO MATCH
