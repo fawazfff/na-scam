@@ -111,6 +111,14 @@ class LocalModeTest(unittest.TestCase):
             self.assertEqual((r["verdict"], r["stamp"]),
                              ("scam", "SCAM MATCH"), text)
 
+    def test_pinecone_thresholds_calibrated_for_blended_scams(self):
+        # Live calibration 2027-01-01: blended $850 refund-excess scam
+        # scored 0.52 and job-fee variant 0.53 in Pinecone, benign
+        # probes topped out at 0.38. Scam line must catch the former
+        # without flagging the latter.
+        self.assertEqual(app.THRESHOLDS["pinecone"],
+                         {"scam": 0.50, "suspicious": 0.40})
+
     def test_suspicious_and_no_match_stamps(self):
         app.seed_demo()
         r = app.check_message(SUSPICIOUS)
@@ -827,6 +835,11 @@ class RegressionTest(unittest.TestCase):
             self.assertNotIn(leaked, w)
         self.assertIn("[link removed]", w)
         self.assertIn("[code removed]", w)
+        w2 = app.family_warning(
+            "no_match",
+            "<script>alert(1)</script><img src=x onerror=alert(2)> hi")
+        self.assertNotIn("<script", w2)
+        self.assertNotIn("onerror", w2)
 
     def test_haggle_offers_and_negation(self):
         self.assertEqual(app.extract_offer("would you take $300?"), 300)

@@ -185,10 +185,11 @@ Document search ──► Pinecone document index "deja-vu", namespace
       │             (llama-text-embed-v2, 1024d, cosine): Pinecone
       │             embeds scripts on upsert and the query on search.
       ▼
-Stamp by score:  ≥ 0.55 SCAM MATCH · 0.40–0.55 SUSPICIOUS
+Stamp by score:  ≥ 0.50 SCAM MATCH · 0.40–0.50 SUSPICIOUS
                  < 0.40 NO MATCH FOUND — STILL VERIFY
-      (calibrated live 2026-12-31: reworded seeded scripts scored
-       0.68–0.87, benign messages 0.14–0.33)
+      (calibrated live: reworded seeded scripts scored 0.68–0.87,
+       benign messages 0.13–0.38, longer blended scam variants
+       0.52–0.71 — hence the 0.50 scam line, 2027-01-01)
       │
       ▼
 Forensics (local, from the matched pair): original script, added /

@@ -116,10 +116,15 @@ MAX_BODY = 16_384
 
 # Verdict thresholds differ by embedding space. Pinecone numbers are
 # calibrated live on the deja-vu index (llama-text-embed-v2 integrated
-# embedding, 2026-12-31): reworded seeded scripts scored 0.68-0.87,
-# benign messages scored 0.14-0.33.
+# embedding): reworded seeded scripts scored 0.68-0.87 and benign
+# messages 0.14-0.33 (2026-12-31), but longer blended real-world
+# variants scored lower -- a $850 refund-the-excess alert with a
+# frozen-account/code threat scored 0.52 and a job-fee variant 0.53
+# (2027-01-01), while fresh benign probes (balance, delivery notice,
+# salary deposit, bill, appointment) topped out at 0.38. Scam line is
+# therefore 0.50; suspicious stays 0.40 so benign notices stay under it.
 THRESHOLDS = {
-    "pinecone": {"scam": 0.55, "suspicious": 0.40},
+    "pinecone": {"scam": 0.50, "suspicious": 0.40},
     "local": {"scam": 0.60, "suspicious": 0.30},
 }
 
@@ -466,6 +471,8 @@ def redact_for_forwarding(text):
     are how these messages actually arrive, plus dial codes and
     email addresses."""
     text = text or ""
+    # Markup never belongs in a forwarded plain-text warning.
+    text = re.sub(r"</?[a-zA-Z][^>]*>", " ", text)
     text = re.sub(r"https?://\S+|www\.\S+", "[link removed]", text)
     text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "[email removed]", text)
     text = re.sub(
